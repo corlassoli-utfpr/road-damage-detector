@@ -1,7 +1,3 @@
-# ==============================================================================
-# .gitignore para Projeto RDD2022 (YOLOv8 vs Faster R-CNN)
-# ==============================================================================
-
 # Python / Caches
 __pycache__/
 *.py[cod]
@@ -24,13 +20,18 @@ wheels/
 .installed.cfg
 *.egg
 
-# Ambientes Virtuais
+# Ambientes virtuais
 venv/
 env/
 .venv/
 ENV/
 
-# IDEs e Sistema Operacional
+# Variáveis de ambiente e configurações locais
+.env
+.env.*
+!.env.example
+
+# IDEs e sistema operacional
 .vscode/
 .idea/
 *.swp
@@ -40,23 +41,27 @@ ENV/
 Thumbs.db
 ehthumbs.db
 
-# Pastas Temporárias de Treino e Caches
+# Docker
+.docker/
+
+# Temporários de treinamento e caches
 .treino_temp/
 runs/
 treinos/
 *.tmp
 *.log
 
-# Dataset (pesado, milhares de imagens - gerado via download ou link)
+# Dataset
 dataset_rdd/train/images/
 dataset_rdd/train/labels/
 dataset_rdd/val/images/
 dataset_rdd/val/labels/
-# Mantém o arquivo de configuração de classes e caminhos
-!dataset_rdd/data.yaml
 
-# Arquivos de pesos que excedem o limite de 100 MB do GitHub
-# (O Faster R-CNN tem ~158 MB; deve ser disponibilizado via Releases ou nuvem)
-*.pth
-modelos/weights/faster/*.pth
-archive/colab/*.pth
+# Resultados gerados
+resultados/*
+!resultados/.gitkeep
+
+# Modelos gerados
+modelos/*
+!modelos/**/
+!modelos/**/.gitkeep

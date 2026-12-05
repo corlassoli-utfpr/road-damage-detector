@@ -1,277 +1,474 @@
 """
-treinar.py - Treinador para YOLOv8 e Faster R-CNN (RDD2022).
-- Checkpoints salvos a CADA ÉPOCA em modelos/weights/ para segurança contra interrupções.
-- Retomada inteligente: calcula automaticamente as épocas restantes sem necessidade de contas.
-- Controle térmico ativo por batch a cada 50 passos.
+Treinamento de YOLOv8 e Faster R-CNN com o dataset RDD2022.
+Cada treinamento possui sua própria pasta com um único arquivo de pesos
+e seu respectivo manifesto.
+Os checkpoints são salvos ao final de cada época.
 """
 
 import os
-import sys
-
-# Desativa GPU se CPU for solicitada antes de carregar torch/ultralytics
-if "--device" in sys.argv:
-    idx = sys.argv.index("--device")
-    if idx + 1 < len(sys.argv) and sys.argv[idx + 1].lower() == "cpu":
-        os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
-
 import argparse
 import datetime
+import random
 import shutil
 import subprocess
 import time
-import tempfile
 from pathlib import Path
-import random
-import yaml
-from PIL import Image
+
 import torch
+import yaml
+from dotenv import load_dotenv
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-DIR_DATASET = ROOT / "dataset_rdd"
-DIR_WEIGHTS = ROOT / "modelos" / "weights"
-DIR_MANIFESTS = ROOT / "modelos" / "manifests"
-DIR_TEMP = Path(tempfile.gettempdir()) / "rdd_treino_temp"
+load_dotenv(ROOT / ".env")
 
-MAPA = {0: 0, 1: 1, 2: 2, 4: 3}
-NOMES = {0: "D00", 1: "D10", 2: "D20", 3: "D40"}
-EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
-# Configurações CLI
-parser = argparse.ArgumentParser(description="Treino YOLOv8 / Faster R-CNN com checkpoints seguros")
-parser.add_argument("target", nargs="?", default="yolo", choices=["yolo", "faster"], help="Modelo: yolo ou faster")
-parser.add_argument("epochs", type=int, nargs="?", default=10, help="Épocas (padrão: 10)")
-parser.add_argument("batch", type=int, nargs="?", default=8, help="Batch size (padrão: 8)")
-parser.add_argument("limit", type=int, nargs="?", default=3000, help="Limite de imagens (Faster)")
-parser.add_argument("--device", default=("cuda" if torch.cuda.is_available() else "cpu"), help="cpu ou cuda")
-parser.add_argument("--imgsz", type=int, default=640, help="Tamanho da imagem")
-parser.add_argument("--novo", action="store_true", help="Inicia modelo do zero (ignora checkpoints)")
-parser.add_argument("--gpu-frac", type=float, default=0.85, help="Fração de memória GPU")
-parser.add_argument("--threads", type=int, default=4, help="Threads da CPU")
-parser.add_argument("--temp-limit", type=float, default=76.0, help="Limite térmico da GPU em °C (padrão: 76)")
-parser.add_argument("--workers", type=int, default=2, help="Workers do DataLoader")
+def caminho_env(nome, padrao):
+    """Resolve caminhos relativos à raiz do projeto."""
+    caminho = Path(os.getenv(nome, padrao))
+    return caminho if caminho.is_absolute() else ROOT / caminho
+
+
+# Configurações do projeto
+DIR_DATASET = caminho_env("DATASET_DIR", "./dataset_rdd")
+DIR_MODELS = caminho_env("MODELS_DIR", "./modelos")
+DIR_CONFIG = ROOT / "config" / "data.yaml"
+DIR_TEMP = ROOT / ".treino_temp"
+
+# Argumentos: os valores padrão vêm do .env
+parser = argparse.ArgumentParser(description="Treinamento YOLOv8 e Faster R-CNN")
+
+parser.add_argument("target", nargs="?", choices=["yolo", "faster"], default="yolo")
+parser.add_argument("epochs", nargs="?", type=int, default=int(os.getenv("EPOCHS", 10)))
+parser.add_argument("batch", nargs="?", type=int, default=int(os.getenv("BATCH_SIZE", 8)))
+parser.add_argument("limit", nargs="?", type=int, default=3000)
+
+parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default=os.getenv("DEVICE", "auto").lower())
+parser.add_argument("--imgsz", type=int, default=int(os.getenv("IMAGE_SIZE", 640)))
+parser.add_argument("--workers", type=int, default=int(os.getenv("NUM_WORKERS", 2)))
+parser.add_argument("--gpu-frac", type=float, default=float(os.getenv("GPU_MEMORY_LIMIT", 0.85)))
+parser.add_argument("--temp-limit", type=float, default=float(os.getenv("GPU_TEMP_LIMIT", 76)))
+parser.add_argument("--novo", action="store_true", help="Inicia um novo treinamento")
+
 args = parser.parse_args()
 
-torch.set_num_threads(args.threads)
-if args.device == "cuda" and torch.cuda.is_available():
-    torch.cuda.set_per_process_memory_fraction(args.gpu_frac, 0)
-disp = torch.device("cuda" if (args.device == "cuda" and torch.cuda.is_available()) else "cpu")
+# Define o dispositivo de execução
+if args.device == "auto":
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+else:
+    device = torch.device(args.device)
 
-contador_batch = 0
+if device.type == "cuda" and not torch.cuda.is_available():
+    raise RuntimeError("CUDA foi solicitada, mas não está disponível.")
+
+if device.type == "cuda":
+    torch.cuda.set_per_process_memory_fraction(args.gpu_frac)
+
+print(f"Dispositivo selecionado: {device}")
 
 
-def checar_temp(forcar: bool = False):
-    """Monitora a GPU e pausa até esfriar se ultrapassar o limite térmico."""
-    if args.device != "cuda" or not args.temp_limit:
+def validar_dados():
+    """Verifica se o dataset e o arquivo de configuração existem."""
+    if not DIR_CONFIG.is_file():
+        raise FileNotFoundError(f"Configuração não encontrada: {DIR_CONFIG}")
+
+    pastas = [
+        DIR_DATASET / "train" / "images",
+        DIR_DATASET / "train" / "labels",
+        DIR_DATASET / "val" / "images",
+    ]
+
+    for pasta in pastas:
+        if not pasta.is_dir():
+            raise FileNotFoundError(f"Diretório não encontrado: {pasta}")
+
+    # Ajusta o caminho do dataset conforme o .env
+    with open(DIR_CONFIG, "r", encoding="utf-8") as arquivo:
+        config = yaml.safe_load(arquivo)
+
+    config["path"] = str(DIR_DATASET.resolve())
+
+    DIR_TEMP.mkdir(parents=True, exist_ok=True)
+    yaml_temp = DIR_TEMP / "data.yaml"
+
+    with open(yaml_temp, "w", encoding="utf-8") as arquivo:
+        yaml.safe_dump(config, arquivo, sort_keys=False)
+
+    return yaml_temp
+
+
+def criar_pasta_treinamento(modelo, checkpoint_nome):
+    """Cria uma pasta para um novo treino ou localiza um treino anterior."""
+    pasta_modelo = DIR_MODELS / modelo
+    pasta_modelo.mkdir(parents=True, exist_ok=True)
+
+    # Procura um treinamento anterior com checkpoint.
+    if not args.novo:
+        treinamentos = sorted(
+            [p for p in pasta_modelo.iterdir() if p.is_dir()],
+            reverse=True,
+        )
+
+        for pasta in treinamentos:
+            if (pasta / checkpoint_nome).is_file():
+                print(f"Treinamento anterior encontrado: {pasta.name}")
+                return pasta
+
+    # Cria uma pasta nova com data e hora.
+    nome = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    pasta = pasta_modelo / nome
+
+    contador = 2
+    while pasta.exists():
+        pasta = pasta_modelo / f"{nome}_{contador}"
+        contador += 1
+
+    pasta.mkdir(parents=True)
+
+    print(f"Nova pasta de treinamento: {pasta}")
+
+    return pasta
+
+
+def registrar_manifesto(modelo, pasta, status):
+    """Cria ou atualiza o manifesto do treinamento."""
+    manifesto = pasta / "manifest.txt"
+
+    data = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    parametros = [
+        f"Modelo: {modelo.upper()}",
+        f"Status: {status}",
+        f"Última atualização: {data}",
+        f"Épocas configuradas: {args.epochs}",
+        f"Batch size: {args.batch}",
+        f"Tamanho da imagem: {args.imgsz}",
+        f"Dispositivo: {device}",
+        f"Workers: {args.workers}",
+    ]
+
+    if modelo == "yolo":
+        parametros.append(f"Dataset: {DIR_DATASET}")
+    else:
+        parametros.append(f"Limite de imagens: {args.limit}")
+
+    parametros.append("\nPesos disponíveis:")
+
+    checkpoints = sorted(
+        list(pasta.glob("*.pt")) + list(pasta.glob("*.pth"))
+    )
+
+    if checkpoints:
+        for checkpoint in checkpoints:
+            tamanho = checkpoint.stat().st_size / (1024 * 1024)
+            parametros.append(f"- {checkpoint.name} ({tamanho:.1f} MB)")
+    else:
+        parametros.append("- Nenhum checkpoint encontrado.")
+
+    with open(manifesto, "w", encoding="utf-8") as arquivo:
+        arquivo.write("\n".join(parametros) + "\n")
+
+
+def checar_temperatura():
+    """Pausa o treinamento caso a GPU ultrapasse o limite configurado."""
+    if device.type != "cuda" or args.temp_limit <= 0:
         return
+
     try:
-        out = subprocess.check_output(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader"], text=True)
-        temp = float(out.strip().split("\n")[0])
-        if temp >= args.temp_limit:
-            alvo = args.temp_limit - 6.0
-            print(f"\n[ALERTA TÉRMICO] GPU a {temp:.0f}°C (limite: {args.temp_limit:.0f}°C). Pausando até {alvo:.0f}°C...")
-            while temp > alvo:
+        comando = [
+            "nvidia-smi",
+            "--query-gpu=temperature.gpu",
+            "--format=csv,noheader",
+        ]
+
+        temperatura = float(
+            subprocess.check_output(comando, text=True).strip().splitlines()[0]
+        )
+
+        if temperatura >= args.temp_limit:
+            limite = args.temp_limit - 6
+            print(f"\nGPU a {temperatura:.0f}°C. Aguardando resfriamento...")
+
+            while temperatura > limite:
                 time.sleep(15)
-                out = subprocess.check_output(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader"], text=True)
-                temp = float(out.strip().split("\n")[0])
-            print(f"[RESFRIADA] GPU a {temp:.0f}°C. Retomando treino...\n")
+                temperatura = float(
+                    subprocess.check_output(comando, text=True).strip().splitlines()[0]
+                )
+
+            print(f"GPU resfriada: {temperatura:.0f}°C. Continuando treinamento.\n")
+
     except Exception:
+        # O treinamento continua mesmo se não for possível consultar a temperatura.
         pass
 
 
-def monitor_batch(trainer):
-    """Checa temperatura a cada 50 batches."""
-    global contador_batch
-    contador_batch += 1
-    if contador_batch % 50 == 0:
-        checar_temp()
+def monitorar_batch(trainer):
+    """Verifica a temperatura a cada 50 batches do YOLO."""
+    monitorar_batch.contador += 1
+
+    if monitorar_batch.contador % 50 == 0:
+        checar_temperatura()
 
 
-def registrar_manifesto(tipo: str, detalhes: str = ""):
-    """Atualiza o manifesto correspondente."""
-    pasta = DIR_MANIFESTS / tipo
-    pasta.mkdir(parents=True, exist_ok=True)
-    manifest = pasta / "manifest.txt"
-    agora = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with open(manifest, "a", encoding="utf-8") as f:
-        f.write(f"\nTreino: {agora} | Épocas: {args.epochs} | Batch: {args.batch} | Dispositivo: {args.device} {detalhes}\n")
+monitorar_batch.contador = 0
 
 
-def limpar():
-    """Remove pastas temporárias."""
-    for p in (DIR_TEMP, ROOT / "runs", ROOT / "treinos", ROOT / ".treino_temp"):
-        if p.exists():
-            shutil.rmtree(p, ignore_errors=True)
-
-
-def preparar_dados():
-    """Garante existência do data.yaml."""
-    yaml_file = DIR_DATASET / "data.yaml"
-    if not yaml_file.exists():
-        DIR_DATASET.mkdir(parents=True, exist_ok=True)
-        with open(yaml_file, "w", encoding="utf-8") as f:
-            yaml.safe_dump({"path": str(DIR_DATASET.resolve()), "train": "train/images", "val": "val/images", "names": NOMES}, f)
-    return yaml_file
-
-
-def treinar_yolo(yaml_file):
-    """Treinamento do YOLOv8 com retomada inteligente e salvamento a cada época."""
+def treinar_yolo(data_yaml):
+    """Treina o YOLOv8 e salva somente yolo_model.pt."""
     from ultralytics import YOLO
 
-    pasta_yolo = DIR_WEIGHTS / "yolo"
-    pasta_yolo.mkdir(parents=True, exist_ok=True)
-    ckpt_last = pasta_yolo / "last.pt"
-    modelo_base = pasta_yolo / "yolov8s.pt"
+    pasta = criar_pasta_treinamento("yolo", "yolo_model.pt")
+    checkpoint = pasta / "yolo_model.pt"
+
+    # Cria o manifesto antes de iniciar o treinamento.
+    registrar_manifesto("yolo", pasta, "Em andamento")
 
     resume = False
-    if not args.novo and ckpt_last.is_file():
-        model = YOLO(str(ckpt_last))
-        # Inspeciona o checkpoint para saber a época onde parou
+
+    if checkpoint.is_file():
+        modelo = YOLO(str(checkpoint))
+        resume = True
+
         try:
-            ckpt_info = torch.load(str(ckpt_last), map_location="cpu", weights_only=False)
-            ep_concluida = ckpt_info.get("epoch", -1) + 1  # 0-indexed na Ultralytics
-            if ep_concluida >= args.epochs:
-                # Se as épocas pedidas já foram concluídas, adiciona mais épocas sobre o total
-                meta_epochs = ep_concluida + args.epochs
-                print(f"✔ Checkpoint com {ep_concluida} épocas concluídas. Adicionando mais {args.epochs} épocas (Meta: {meta_epochs} épocas)...")
-                args.epochs = meta_epochs
-            elif ep_concluida > 0:
-                print(f"✔ Retomando YOLOv8 da época {ep_concluida + 1} até a meta de {args.epochs} épocas...")
+            dados = torch.load(
+                checkpoint,
+                map_location="cpu",
+                weights_only=False,
+            )
+
+            epocas_concluidas = dados.get("epoch", -1) + 1
+
+            if epocas_concluidas >= args.epochs:
+                args.epochs += epocas_concluidas
+                print(
+                    f"Checkpoint com {epocas_concluidas} épocas. "
+                    f"Nova meta: {args.epochs}."
+                )
             else:
-                print(f"✔ Retomando YOLOv8 de: {ckpt_last.name} (Meta: {args.epochs} épocas)")
-            resume = True
+                print(f"Retomando treinamento da época {epocas_concluidas + 1}.")
+
         except Exception:
-            resume = True
-            print(f"✔ Retomando YOLOv8 a partir de: {ckpt_last.name}")
+            print("Checkpoint encontrado. Tentando retomar o treinamento.")
+
     else:
-        origem = str(modelo_base) if modelo_base.is_file() else "yolov8s.pt"
-        print(f"✔ Iniciando NOVO YOLOv8 ({args.epochs} épocas) a partir de: {origem}")
-        model = YOLO(origem)
-        resume = False
+        # Usa os pesos pré-treinados do YOLOv8.
+        modelo = YOLO("yolov8s.pt")
+        print("Iniciando novo treinamento com YOLOv8s.")
 
-    DIR_TEMP.mkdir(parents=True, exist_ok=True)
+    def salvar_checkpoint(trainer):
+        """Salva somente o último checkpoint do YOLO."""
+        checar_temperatura()
 
-    def salvar_checkpoint_epoca(trainer):
-        checar_temp(forcar=True)
-        pesos_dir = Path(trainer.save_dir) / "weights"
-        for n in ("best.pt", "last.pt"):
-            if (pesos_dir / n).is_file():
-                shutil.copy2(pesos_dir / n, pasta_yolo / n)
-        ep = getattr(trainer, "epoch", 0) + 1
-        print(f"[CHECKPOINT] Época {ep}/{args.epochs} salva em: {pasta_yolo.relative_to(ROOT)}/last.pt")
+        pasta_pesos = Path(trainer.save_dir) / "weights"
+        origem = pasta_pesos / "last.pt"
 
-    model.add_callback("on_train_batch_end", monitor_batch)
-    model.add_callback("on_train_epoch_end", salvar_checkpoint_epoca)
+        if origem.is_file():
+            shutil.copy2(origem, checkpoint)
 
-    try:
-        model.train(
-            data=str(yaml_file),
-            epochs=args.epochs,
-            batch=args.batch,
-            imgsz=args.imgsz,
-            device=args.device,
-            workers=args.workers,
-            project=str(DIR_TEMP),
-            name="yolo",
-            exist_ok=True,
-            resume=resume,
-        )
-        registrar_manifesto("yolo", f"| ImgSize: {args.imgsz}")
-        print(f"Treino concluído com sucesso! Pesos em: {pasta_yolo.relative_to(ROOT)}")
-    except KeyboardInterrupt:
-        print(f"\n[INTERRUPÇÃO] Treino pausado. Último checkpoint preservado em: {pasta_yolo.relative_to(ROOT)}/last.pt")
-        print("Para retomar depois, basta executar sem a flag '--novo'.")
-    finally:
-        limpar()
+        epoca = trainer.epoch + 1
+
+        registrar_manifesto("yolo", pasta, "Em andamento")
+
+        print(f"Checkpoint salvo: época {epoca}/{args.epochs}")
+
+    modelo.add_callback("on_train_batch_end", monitorar_batch)
+    modelo.add_callback("on_train_epoch_end", salvar_checkpoint)
+
+    modelo.train(
+        data=str(data_yaml),
+        epochs=args.epochs,
+        batch=args.batch,
+        imgsz=args.imgsz,
+        device=str(device),
+        workers=args.workers,
+        project=str(DIR_TEMP),
+        name="yolo",
+        exist_ok=True,
+        resume=resume,
+    )
+
+    registrar_manifesto("yolo", pasta, "Concluído")
+
+    print(f"Treinamento concluído. Pesos salvos em: {checkpoint}")
+
+
+def collate_fn(batch):
+    """Agrupa imagens e anotações para o Faster R-CNN."""
+    return tuple(zip(*batch))
 
 
 def treinar_faster():
-    """Treinamento do Faster R-CNN com salvamento a cada época."""
+    """Treina o Faster R-CNN e salva somente faster_model.pth."""
     from torch.utils.data import Dataset, DataLoader
     import torchvision.transforms.functional as TF
-    from torchvision.models.detection import fasterrcnn_resnet50_fpn, FasterRCNN_ResNet50_FPN_Weights
+    from torchvision.models.detection import fasterrcnn_resnet50_fpn
+    from torchvision.models.detection import FasterRCNN_ResNet50_FPN_Weights
     from torchvision.models.detection.faster_rcnn import FastRCNNPredictor
+
+    extensoes = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
     class RDDDataset(Dataset):
         def __init__(self, limite):
-            imgs = [p for p in (DIR_DATASET / "train" / "images").iterdir() if p.suffix.lower() in EXTS]
-            validas = [p for p in imgs if (DIR_DATASET / "train" / "labels" / f"{p.stem}.txt").exists()]
+            pasta_imagens = DIR_DATASET / "train" / "images"
+            pasta_labels = DIR_DATASET / "train" / "labels"
+
+            imagens = [
+                p for p in pasta_imagens.iterdir()
+                if p.suffix.lower() in extensoes
+                and (pasta_labels / f"{p.stem}.txt").is_file()
+            ]
+
             random.seed(42)
-            self.imgs = random.sample(validas, min(limite, len(validas)))
+            self.imagens = random.sample(imagens, min(limite, len(imagens)))
+            self.pasta_labels = pasta_labels
+
+            if not self.imagens:
+                raise ValueError("Nenhuma imagem com anotação foi encontrada.")
 
         def __len__(self):
-            return len(self.imgs)
+            return len(self.imagens)
 
-        def __getitem__(self, idx):
-            p = self.imgs[idx]
-            im = Image.open(p).convert("RGB")
-            w, h = im.size
-            boxes, labels = [], []
-            for ln in (DIR_DATASET / "train" / "labels" / f"{p.stem}.txt").read_text().splitlines():
-                partes = ln.split()
-                if partes:
-                    c, cx, cy, bw, bh = map(float, partes[:5])
-                    x1, y1 = (cx - bw / 2) * w, (cy - bh / 2) * h
-                    x2, y2 = (cx + bw / 2) * w, (cy + bh / 2) * h
-                    if x2 > x1 + 1 and y2 > y1 + 1:
-                        boxes.append([x1, y1, x2, y2])
-                        labels.append(int(c) + 1)
-            return TF.to_tensor(im), {"boxes": torch.tensor(boxes, dtype=torch.float32), "labels": torch.tensor(labels, dtype=torch.int64)}
+        def __getitem__(self, indice):
+            caminho = self.imagens[indice]
 
-    pasta_faster = DIR_WEIGHTS / "faster"
-    pasta_faster.mkdir(parents=True, exist_ok=True)
-    ckpt = pasta_faster / "modelo_ultimo.pth"
+            with Image.open(caminho) as imagem:
+                imagem = imagem.convert("RGB")
+                largura, altura = imagem.size
+                tensor = TF.to_tensor(imagem)
 
-    if not args.novo and ckpt.is_file():
-        print(f"✔ Retomando Faster R-CNN a partir de: {ckpt.name} ({args.epochs} épocas)")
-        model = fasterrcnn_resnet50_fpn(weights=None, min_size=args.imgsz, max_size=args.imgsz)
-        model.roi_heads.box_predictor = FastRCNNPredictor(model.roi_heads.box_predictor.cls_score.in_features, 5)
-        model.load_state_dict(torch.load(ckpt, map_location=disp, weights_only=False))
+            caixas = []
+            classes = []
+
+            arquivo_label = self.pasta_labels / f"{caminho.stem}.txt"
+
+            for linha in arquivo_label.read_text(encoding="utf-8").splitlines():
+                partes = linha.split()
+
+                if len(partes) < 5:
+                    continue
+
+                classe, cx, cy, largura_box, altura_box = map(float, partes[:5])
+
+                x1 = (cx - largura_box / 2) * largura
+                y1 = (cy - altura_box / 2) * altura
+                x2 = (cx + largura_box / 2) * largura
+                y2 = (cy + altura_box / 2) * altura
+
+                if x2 > x1 + 1 and y2 > y1 + 1:
+                    caixas.append([x1, y1, x2, y2])
+                    classes.append(int(classe) + 1)
+
+            alvo = {
+                "boxes": torch.tensor(caixas, dtype=torch.float32).reshape(-1, 4),
+                "labels": torch.tensor(classes, dtype=torch.int64),
+            }
+
+            return tensor, alvo
+
+    pasta = criar_pasta_treinamento("faster", "faster_model.pth")
+    checkpoint = pasta / "faster_model.pth"
+
+    # Cria o manifesto antes de iniciar o treinamento.
+    registrar_manifesto("faster", pasta, "Em andamento")
+
+    if checkpoint.is_file():
+        print("Carregando pesos anteriores do Faster R-CNN.")
+
+        modelo = fasterrcnn_resnet50_fpn(
+            weights=None,
+            min_size=args.imgsz,
+            max_size=args.imgsz,
+        )
+
     else:
-        print(f"✔ Iniciando NOVO Faster R-CNN ({args.epochs} épocas)")
-        model = fasterrcnn_resnet50_fpn(weights=FasterRCNN_ResNet50_FPN_Weights.DEFAULT, min_size=args.imgsz, max_size=args.imgsz)
-        model.roi_heads.box_predictor = FastRCNNPredictor(model.roi_heads.box_predictor.cls_score.in_features, 5)
+        print("Iniciando novo Faster R-CNN.")
 
-    model.to(disp)
-    otimizador = torch.optim.AdamW(model.parameters(), lr=1e-4)
-    scaler = torch.amp.GradScaler("cuda", enabled=(disp.type == "cuda"))
-    loader = DataLoader(RDDDataset(args.limit), batch_size=args.batch, shuffle=True, collate_fn=lambda b: tuple(zip(*b)), num_workers=args.workers)
+        modelo = fasterrcnn_resnet50_fpn(
+            weights=FasterRCNN_ResNet50_FPN_Weights.DEFAULT,
+            min_size=args.imgsz,
+            max_size=args.imgsz,
+        )
 
-    try:
-        for ep in range(1, args.epochs + 1):
-            model.train()
-            loss_total = 0.0
-            step = 0
-            for imgs, tgts in loader:
-                step += 1
-                if step % 50 == 0:
-                    checar_temp()
-                imgs = [i.to(disp) for i in imgs]
-                tgts = [{k: v.to(disp) for k, v in t.items()} for t in tgts]
-                otimizador.zero_grad()
-                with torch.amp.autocast("cuda", enabled=(disp.type == "cuda")):
-                    loss = sum(model(imgs, tgts).values())
-                scaler.scale(loss).backward()
-                scaler.step(otimizador)
-                scaler.update()
-                loss_total += loss.item()
+    modelo.roi_heads.box_predictor = FastRCNNPredictor(
+        modelo.roi_heads.box_predictor.cls_score.in_features,
+        5,
+    )
 
-            # Salva o checkpoint ao final de CADA época
-            torch.save(model.state_dict(), ckpt)
-            print(f"Época {ep}/{args.epochs} - Loss: {loss_total / len(loader):.4f} [Checkpoint salvo]")
+    if checkpoint.is_file():
+        modelo.load_state_dict(
+            torch.load(checkpoint, map_location=device, weights_only=False)
+        )
 
-        registrar_manifesto("faster", f"| Limite: {args.limit}")
-        print(f"Treino concluído. Salvo em: {pasta_faster.relative_to(ROOT)}/{ckpt.name}")
-    except KeyboardInterrupt:
-        print(f"\n[INTERRUPÇÃO] Treino pausado. Último checkpoint salvo em: {pasta_faster.relative_to(ROOT)}/{ckpt.name}")
-        print("Para retomar depois, basta executar sem a flag '--novo'.")
-    finally:
-        limpar()
+    modelo.to(device)
+
+    otimizador = torch.optim.AdamW(modelo.parameters(), lr=1e-4)
+    scaler = torch.amp.GradScaler("cuda", enabled=(device.type == "cuda"))
+
+    dataset = RDDDataset(args.limit)
+
+    loader = DataLoader(
+        dataset,
+        batch_size=args.batch,
+        shuffle=True,
+        num_workers=args.workers,
+        collate_fn=collate_fn,
+    )
+
+    for epoca in range(1, args.epochs + 1):
+        modelo.train()
+        perda_total = 0
+
+        for passo, (imagens, alvos) in enumerate(loader, start=1):
+            if passo % 50 == 0:
+                checar_temperatura()
+
+            imagens = [imagem.to(device) for imagem in imagens]
+            alvos = [
+                {k: v.to(device) for k, v in alvo.items()}
+                for alvo in alvos
+            ]
+
+            otimizador.zero_grad()
+
+            with torch.amp.autocast("cuda", enabled=(device.type == "cuda")):
+                perdas = sum(modelo(imagens, alvos).values())
+
+            scaler.scale(perdas).backward()
+            scaler.step(otimizador)
+            scaler.update()
+
+            perda_total += perdas.item()
+
+        # Salva os pesos ao final de cada época.
+        torch.save(modelo.state_dict(), checkpoint)
+
+        media = perda_total / len(loader)
+
+        registrar_manifesto("faster", pasta, "Em andamento")
+
+        print(
+            f"Época {epoca}/{args.epochs} - "
+            f"Loss: {media:.4f} - Checkpoint salvo."
+        )
+
+    registrar_manifesto("faster", pasta, "Concluído")
+
+    print(f"Treinamento concluído. Pesos salvos em: {checkpoint}")
 
 
 if __name__ == "__main__":
-    limpar()
-    yaml_file = preparar_dados()
-    if args.target == "yolo":
-        treinar_yolo(yaml_file)
-    else:
-        treinar_faster()
+    try:
+        data_yaml = validar_dados()
+
+        if args.target == "yolo":
+            treinar_yolo(data_yaml)
+        else:
+            treinar_faster()
+
+    except KeyboardInterrupt:
+        print("\nTreinamento interrompido. Os últimos checkpoints foram preservados.")
+
+    finally:
+        # Remove somente os arquivos temporários deste treinamento.
+        if DIR_TEMP.exists():
+            shutil.rmtree(DIR_TEMP, ignore_errors=True)

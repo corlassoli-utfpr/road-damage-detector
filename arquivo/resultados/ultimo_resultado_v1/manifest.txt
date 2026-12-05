@@ -1,4 +1,4 @@
-================================================================================
+﻿================================================================================
 MANIFESTO DO ÚLTIMO TESTE COMPARATIVO (YOLOv8 vs Faster R-CNN)
 ================================================================================
 Data/Hora de Execução: 2026-11-17 17:36:52
@@ -20,5 +20,5 @@ Classes RDD2022 Detectadas:
   - D40: Buraco / Panela no Pavimento
 
 Histórico:
-  - Testes anteriores preservados em: archive/records/
+  - Testes anteriores preservados em: arquivo/resultados/
 ================================================================================
