@@ -32,7 +32,7 @@ def caminho_env(nome, padrao):
 # Configurações do projeto
 DIR_DATASET = caminho_env("DATASET_DIR", "./dataset_rdd")
 DIR_MODELS = caminho_env("MODELS_DIR", "./modelos")
-DIR_CONFIG = ROOT / "config" / "data.yaml"
+DIR_CONFIG = DIR_DATASET / "data.yaml"
 DIR_TEMP = ROOT / ".treino_temp"
 
 # Argumentos: os valores padrão vêm do .env
