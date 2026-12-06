@@ -65,3 +65,8 @@ resultados/*
 modelos/*
 !modelos/**/
 !modelos/**/.gitkeep
+
+# Pesos de modelos e caches
+*.pt
+*.pth
+*.cache

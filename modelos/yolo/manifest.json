@@ -1,0 +1,14 @@
+{
+    "modelo": "YOLO",
+    "status": "Concluído",
+    "atualizado_em": "2026-12-06T17:46:20-03:00",
+    "ultimo_treinamento": "2026-12-05_12-47-08",
+    "epocas_concluidas": 20,
+    "epocas_meta": 20,
+    "continuacao": true,
+    "checkpoint": {
+        "arquivo": "2026-12-05_12-47-08/yolo_model.pt",
+        "tamanho_mb": 106.62
+    },
+    "avaliacoes": "avaliacoes/"
+}

@@ -1,0 +1,31 @@
+
+{
+    "experimento": {
+        "modelo": "YOLO",
+        "status": "Concluído",
+        "atualizado_em": "2026-12-05T18:37:25"
+    },
+    "treinamento": {
+        "epocas": 10,
+        "batch_size": 8,
+        "tamanho_imagem": 640,
+        "dispositivo": "cuda",
+        "workers": 2,
+        "dataset": "teste_modelos_rdd\\dataset_rdd"
+    },
+    "avaliacao": {
+        "tipo": "Validação",
+        "precision": 0.527,
+        "recall": 0.445,
+        "map50": 0.450,
+        "map50_95": 0.220,
+        "imagens": 5758,
+        "instancias": 8177
+    },
+    "checkpoints": [
+        {
+            "arquivo": "yolo_model.pt",
+            "tamanho_mb": 106.6
+        }
+    ]
+}

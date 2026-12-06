@@ -1,11 +1,14 @@
 """
 Treinamento de YOLOv8 e Faster R-CNN com o dataset RDD2022.
-Cada treinamento possui sua própria pasta com um único arquivo de pesos
-e seu respectivo manifesto.
+
+Cada modelo possui um manifesto principal com seu estado atual.
+Cada treinamento possui um manifesto individual na pasta avaliacoes/.
+
 Os checkpoints são salvos ao final de cada época.
 """
 
 import os
+import json
 import argparse
 import datetime
 import random
@@ -18,6 +21,7 @@ import torch
 import yaml
 from dotenv import load_dotenv
 from PIL import Image
+
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
@@ -35,42 +39,161 @@ DIR_MODELS = caminho_env("MODELS_DIR", "./modelos")
 DIR_CONFIG = DIR_DATASET / "data.yaml"
 DIR_TEMP = ROOT / ".treino_temp"
 
-# Argumentos: os valores padrão vêm do .env
-parser = argparse.ArgumentParser(description="Treinamento YOLOv8 e Faster R-CNN")
 
-parser.add_argument("target", nargs="?", choices=["yolo", "faster"], default="yolo")
-parser.add_argument("epochs", nargs="?", type=int, default=int(os.getenv("EPOCHS", 10)))
-parser.add_argument("batch", nargs="?", type=int, default=int(os.getenv("BATCH_SIZE", 8)))
-parser.add_argument("limit", nargs="?", type=int, default=3000)
+# Argumentos
+parser = argparse.ArgumentParser(
+    description="Treinamento YOLOv8 e Faster R-CNN"
+)
 
-parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default=os.getenv("DEVICE", "auto").lower())
-parser.add_argument("--imgsz", type=int, default=int(os.getenv("IMAGE_SIZE", 640)))
-parser.add_argument("--workers", type=int, default=int(os.getenv("NUM_WORKERS", 2)))
-parser.add_argument("--gpu-frac", type=float, default=float(os.getenv("GPU_MEMORY_LIMIT", 0.85)))
-parser.add_argument("--temp-limit", type=float, default=float(os.getenv("GPU_TEMP_LIMIT", 76)))
-parser.add_argument("--novo", action="store_true", help="Inicia um novo treinamento")
+parser.add_argument(
+    "target",
+    nargs="?",
+    choices=["yolo", "faster"],
+    default="yolo"
+)
+
+parser.add_argument(
+    "epochs",
+    nargs="?",
+    type=int,
+    default=int(os.getenv("EPOCHS", 10))
+)
+
+parser.add_argument(
+    "batch",
+    nargs="?",
+    type=int,
+    default=int(os.getenv("BATCH_SIZE", 8))
+)
+
+parser.add_argument(
+    "limit",
+    nargs="?",
+    type=int,
+    default=3000
+)
+
+parser.add_argument(
+    "--device",
+    choices=["auto", "cpu", "cuda"],
+    default=os.getenv("DEVICE", "auto").lower()
+)
+
+parser.add_argument(
+    "--imgsz",
+    type=int,
+    default=int(os.getenv("IMAGE_SIZE", 640))
+)
+
+parser.add_argument(
+    "--workers",
+    type=int,
+    default=int(os.getenv("NUM_WORKERS", 2))
+)
+
+parser.add_argument(
+    "--gpu-frac",
+    type=float,
+    default=float(os.getenv("GPU_MEMORY_LIMIT", 0.85))
+)
+
+parser.add_argument(
+    "--temp-limit",
+    type=float,
+    default=float(os.getenv("GPU_TEMP_LIMIT", 76))
+)
+
+parser.add_argument(
+    "--novo",
+    action="store_true",
+    help="Inicia um novo treinamento"
+)
 
 args = parser.parse_args()
 
-# Define o dispositivo de execução
+if args.epochs < 1:
+    parser.error("A quantidade de épocas deve ser maior que zero.")
+
+if args.batch < 1:
+    parser.error("O batch size deve ser maior que zero.")
+
+if args.limit < 1:
+    parser.error("O limite de imagens deve ser maior que zero.")
+
+if not 0 < args.gpu_frac <= 1:
+    parser.error("GPU_MEMORY_LIMIT deve estar entre 0 e 1.")
+
+
+# Dispositivo de execução
 if args.device == "auto":
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = torch.device(
+        "cuda" if torch.cuda.is_available() else "cpu"
+    )
 else:
     device = torch.device(args.device)
 
+
 if device.type == "cuda" and not torch.cuda.is_available():
-    raise RuntimeError("CUDA foi solicitada, mas não está disponível.")
+    raise RuntimeError(
+        "CUDA foi solicitada, mas não está disponível."
+    )
+
 
 if device.type == "cuda":
     torch.cuda.set_per_process_memory_fraction(args.gpu_frac)
 
+
 print(f"Dispositivo selecionado: {device}")
 
 
+# Guarda informações do treinamento atual para atualizar
+# os manifestos caso ocorra uma interrupção ou erro.
+contexto_treinamento = None
+
+
+# ============================================================
+# FUNÇÕES AUXILIARES
+# ============================================================
+
+def data_atual():
+    """Retorna a data e hora no formato ISO."""
+    return datetime.datetime.now().astimezone().isoformat(
+        timespec="seconds"
+    )
+
+
+def salvar_json(caminho, dados):
+    """Salva um arquivo JSON formatado."""
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+
+    with open(caminho, "w", encoding="utf-8") as arquivo:
+        json.dump(
+            dados,
+            arquivo,
+            ensure_ascii=False,
+            indent=4
+        )
+
+
+def carregar_json(caminho):
+    """Carrega um JSON ou retorna um dicionário vazio."""
+    if not caminho.is_file():
+        return {}
+
+    try:
+        with open(caminho, "r", encoding="utf-8") as arquivo:
+            return json.load(arquivo)
+    except (json.JSONDecodeError, OSError):
+        return {}
+
+
 def validar_dados():
-    """Verifica se o dataset e o arquivo de configuração existem."""
+    """Verifica o dataset e prepara o arquivo de configuração."""
+
     if not DIR_CONFIG.is_file():
-        raise FileNotFoundError(f"Configuração não encontrada: {DIR_CONFIG}")
+        raise FileNotFoundError(
+            f"Configuração não encontrada: {DIR_CONFIG}"
+        )
 
     pastas = [
         DIR_DATASET / "train" / "images",
@@ -80,15 +203,17 @@ def validar_dados():
 
     for pasta in pastas:
         if not pasta.is_dir():
-            raise FileNotFoundError(f"Diretório não encontrado: {pasta}")
+            raise FileNotFoundError(
+                f"Diretório não encontrado: {pasta}"
+            )
 
-    # Ajusta o caminho do dataset conforme o .env
     with open(DIR_CONFIG, "r", encoding="utf-8") as arquivo:
         config = yaml.safe_load(arquivo)
 
     config["path"] = str(DIR_DATASET.resolve())
 
     DIR_TEMP.mkdir(parents=True, exist_ok=True)
+
     yaml_temp = DIR_TEMP / "data.yaml"
 
     with open(yaml_temp, "w", encoding="utf-8") as arquivo:
@@ -98,27 +223,34 @@ def validar_dados():
 
 
 def criar_pasta_treinamento(modelo, checkpoint_nome):
-    """Cria uma pasta para um novo treino ou localiza um treino anterior."""
+    """Cria uma pasta nova ou localiza um treinamento anterior."""
+
     pasta_modelo = DIR_MODELS / modelo
     pasta_modelo.mkdir(parents=True, exist_ok=True)
 
-    # Procura um treinamento anterior com checkpoint.
     if not args.novo:
         treinamentos = sorted(
-            [p for p in pasta_modelo.iterdir() if p.is_dir()],
+            [
+                p for p in pasta_modelo.iterdir()
+                if p.is_dir() and p.name != "avaliacoes"
+            ],
             reverse=True,
         )
 
         for pasta in treinamentos:
             if (pasta / checkpoint_nome).is_file():
-                print(f"Treinamento anterior encontrado: {pasta.name}")
+                print(
+                    f"Treinamento anterior encontrado: {pasta.name}"
+                )
                 return pasta
 
-    # Cria uma pasta nova com data e hora.
-    nome = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    pasta = pasta_modelo / nome
+    nome = datetime.datetime.now().strftime(
+        "%Y-%m-%d_%H-%M-%S"
+    )
 
+    pasta = pasta_modelo / nome
     contador = 2
+
     while pasta.exists():
         pasta = pasta_modelo / f"{nome}_{contador}"
         contador += 1
@@ -130,47 +262,210 @@ def criar_pasta_treinamento(modelo, checkpoint_nome):
     return pasta
 
 
-def registrar_manifesto(modelo, pasta, status):
-    """Cria ou atualiza o manifesto do treinamento."""
-    manifesto = pasta / "manifest.txt"
+def caminho_avaliacao(modelo, pasta):
+    """Retorna o caminho do manifesto individual."""
 
-    data = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    pasta_avaliacoes = DIR_MODELS / modelo / "avaliacoes"
 
-    parametros = [
-        f"Modelo: {modelo.upper()}",
-        f"Status: {status}",
-        f"Última atualização: {data}",
-        f"Épocas configuradas: {args.epochs}",
-        f"Batch size: {args.batch}",
-        f"Tamanho da imagem: {args.imgsz}",
-        f"Dispositivo: {device}",
-        f"Workers: {args.workers}",
-    ]
+    return pasta_avaliacoes / f"{pasta.name}.json"
 
-    if modelo == "yolo":
-        parametros.append(f"Dataset: {DIR_DATASET}")
+
+def atualizar_manifesto_principal(
+    modelo,
+    pasta,
+    checkpoint_nome,
+    status,
+    epocas_concluidas,
+    epocas_meta,
+    continuacao
+):
+    """Atualiza o manifesto principal do modelo."""
+
+    pasta_modelo = DIR_MODELS / modelo
+    manifesto = pasta_modelo / "manifest.json"
+    checkpoint = pasta / checkpoint_nome
+
+    if checkpoint.is_file():
+        tamanho = checkpoint.stat().st_size / (1024 * 1024)
+
+        caminho_checkpoint = checkpoint.relative_to(
+            pasta_modelo
+        ).as_posix()
+
+        dados_checkpoint = {
+            "arquivo": caminho_checkpoint,
+            "tamanho_mb": round(tamanho, 2)
+        }
     else:
-        parametros.append(f"Limite de imagens: {args.limit}")
+        dados_checkpoint = None
 
-    parametros.append("\nPesos disponíveis:")
+    dados = {
+        "modelo": modelo.upper(),
+        "status": status,
+        "atualizado_em": data_atual(),
+        "ultimo_treinamento": pasta.name,
+        "epocas_concluidas": epocas_concluidas,
+        "epocas_meta": epocas_meta,
+        "continuacao": continuacao,
+        "checkpoint": dados_checkpoint,
+        "avaliacoes": "avaliacoes/"
+    }
 
-    checkpoints = sorted(
-        list(pasta.glob("*.pt")) + list(pasta.glob("*.pth"))
+    salvar_json(manifesto, dados)
+
+
+def atualizar_manifesto_avaliacao(
+    modelo,
+    pasta,
+    status,
+    epocas_concluidas,
+    epocas_anteriores,
+    epocas_etapa,
+    epocas_meta,
+    continuacao,
+    metricas=None,
+    status_avaliacao=None
+):
+    """Cria ou atualiza o manifesto individual."""
+
+    caminho = caminho_avaliacao(modelo, pasta)
+    dados = carregar_json(caminho)
+
+    dados["experimento"] = {
+        "modelo": modelo.upper(),
+        "treinamento": pasta.name,
+        "status": status,
+        "atualizado_em": data_atual()
+    }
+
+    dados["treinamento"] = {
+        "epocas": epocas_meta,
+        "epocas_concluidas": epocas_concluidas,
+        "epocas_anteriores": epocas_anteriores,
+        "epocas_etapa": epocas_etapa,
+        "batch_size": args.batch,
+        "tamanho_imagem": args.imgsz,
+        "dispositivo": str(device),
+        "workers": args.workers,
+        "dataset": str(DIR_DATASET),
+        "continuacao": continuacao
+    }
+
+    if modelo == "faster":
+        dados["treinamento"]["limite_imagens"] = args.limit
+
+    if "avaliacao" not in dados:
+        dados["avaliacao"] = {}
+
+    if status_avaliacao is not None:
+        dados["avaliacao"]["status"] = status_avaliacao
+
+    if metricas is not None:
+        dados["avaliacao"].update(metricas)
+
+    dados["checkpoints"] = []
+
+    checkpoint_nome = (
+        "yolo_model.pt"
+        if modelo == "yolo"
+        else "faster_model.pth"
     )
 
-    if checkpoints:
-        for checkpoint in checkpoints:
-            tamanho = checkpoint.stat().st_size / (1024 * 1024)
-            parametros.append(f"- {checkpoint.name} ({tamanho:.1f} MB)")
-    else:
-        parametros.append("- Nenhum checkpoint encontrado.")
+    checkpoint = pasta / checkpoint_nome
 
-    with open(manifesto, "w", encoding="utf-8") as arquivo:
-        arquivo.write("\n".join(parametros) + "\n")
+    if checkpoint.is_file():
+        tamanho = checkpoint.stat().st_size / (1024 * 1024)
 
+        dados["checkpoints"].append({
+            "arquivo": f"../{pasta.name}/{checkpoint_nome}",
+            "tamanho_mb": round(tamanho, 2)
+        })
+
+    salvar_json(caminho, dados)
+
+
+def definir_contexto(
+    modelo,
+    pasta,
+    checkpoint_nome,
+    epocas_concluidas,
+    epocas_anteriores,
+    epocas_etapa,
+    epocas_meta,
+    continuacao
+):
+    """Registra os dados necessários para tratar interrupções."""
+
+    global contexto_treinamento
+
+    contexto_treinamento = {
+        "modelo": modelo,
+        "pasta": pasta,
+        "checkpoint_nome": checkpoint_nome,
+        "epocas_concluidas": epocas_concluidas,
+        "epocas_anteriores": epocas_anteriores,
+        "epocas_etapa": epocas_etapa,
+        "epocas_meta": epocas_meta,
+        "continuacao": continuacao
+    }
+
+
+def atualizar_progresso(epocas_concluidas):
+    """Atualiza a contagem de épocas do contexto atual."""
+
+    if contexto_treinamento is not None:
+        contexto_treinamento["epocas_concluidas"] = (
+            epocas_concluidas
+        )
+
+
+def registrar_status_final(status):
+    """Atualiza os manifestos após interrupção ou erro."""
+
+    if contexto_treinamento is None:
+        return
+
+    dados = contexto_treinamento
+
+    modelo = dados["modelo"]
+    pasta = dados["pasta"]
+
+    status_avaliacao = (
+        "Não realizada"
+        if modelo == "faster"
+        else "Pendente"
+    )
+
+    atualizar_manifesto_avaliacao(
+        modelo=modelo,
+        pasta=pasta,
+        status=status,
+        epocas_concluidas=dados["epocas_concluidas"],
+        epocas_anteriores=dados["epocas_anteriores"],
+        epocas_etapa=dados["epocas_etapa"],
+        epocas_meta=dados["epocas_meta"],
+        continuacao=dados["continuacao"],
+        status_avaliacao=status_avaliacao
+    )
+
+    atualizar_manifesto_principal(
+        modelo=modelo,
+        pasta=pasta,
+        checkpoint_nome=dados["checkpoint_nome"],
+        status=status,
+        epocas_concluidas=dados["epocas_concluidas"],
+        epocas_meta=dados["epocas_meta"],
+        continuacao=dados["continuacao"]
+    )
+
+
+# ============================================================
+# MONITORAMENTO DA GPU
+# ============================================================
 
 def checar_temperatura():
-    """Pausa o treinamento caso a GPU ultrapasse o limite configurado."""
+    """Pausa o treinamento caso a GPU ultrapasse o limite."""
+
     if device.type != "cuda" or args.temp_limit <= 0:
         return
 
@@ -182,28 +477,42 @@ def checar_temperatura():
         ]
 
         temperatura = float(
-            subprocess.check_output(comando, text=True).strip().splitlines()[0]
+            subprocess.check_output(
+                comando,
+                text=True
+            ).strip().splitlines()[0]
         )
 
         if temperatura >= args.temp_limit:
             limite = args.temp_limit - 6
-            print(f"\nGPU a {temperatura:.0f}°C. Aguardando resfriamento...")
+
+            print(
+                f"\nGPU a {temperatura:.0f}°C. "
+                "Aguardando resfriamento..."
+            )
 
             while temperatura > limite:
                 time.sleep(15)
+
                 temperatura = float(
-                    subprocess.check_output(comando, text=True).strip().splitlines()[0]
+                    subprocess.check_output(
+                        comando,
+                        text=True
+                    ).strip().splitlines()[0]
                 )
 
-            print(f"GPU resfriada: {temperatura:.0f}°C. Continuando treinamento.\n")
+            print(
+                f"GPU resfriada: {temperatura:.0f}°C. "
+                "Continuando treinamento.\n"
+            )
 
     except Exception:
-        # O treinamento continua mesmo se não for possível consultar a temperatura.
         pass
 
 
 def monitorar_batch(trainer):
-    """Verifica a temperatura a cada 50 batches do YOLO."""
+    """Verifica a temperatura a cada 50 batches."""
+
     monitorar_batch.contador += 1
 
     if monitorar_batch.contador % 50 == 0:
@@ -213,70 +522,296 @@ def monitorar_batch(trainer):
 monitorar_batch.contador = 0
 
 
+# ============================================================
+# YOLO
+# ============================================================
+
+def extrair_metricas_yolo(modelo):
+    """Extrai as métricas da última validação realizada."""
+
+    treinador = getattr(modelo, "trainer", None)
+
+    if treinador is None:
+        return {}
+
+    resultados = getattr(treinador, "metrics", {})
+
+    if not isinstance(resultados, dict):
+        return {}
+
+    metricas = {}
+
+    correspondencias = {
+        "precision": "metrics/precision(B)",
+        "recall": "metrics/recall(B)",
+        "map50": "metrics/mAP50(B)",
+        "map50_95": "metrics/mAP50-95(B)"
+    }
+
+    for nome, chave in correspondencias.items():
+        valor = resultados.get(chave)
+
+        if valor is not None:
+            metricas[nome] = round(float(valor), 5)
+
+    return metricas
+
+
 def treinar_yolo(data_yaml):
-    """Treina o YOLOv8 e salva somente yolo_model.pt."""
+    """Treina ou continua o YOLOv8."""
+
     from ultralytics import YOLO
 
-    pasta = criar_pasta_treinamento("yolo", "yolo_model.pt")
+    pasta = criar_pasta_treinamento(
+        "yolo",
+        "yolo_model.pt"
+    )
+
     checkpoint = pasta / "yolo_model.pt"
 
-    # Cria o manifesto antes de iniciar o treinamento.
-    registrar_manifesto("yolo", pasta, "Em andamento")
+    arquivo_avaliacao = caminho_avaliacao("yolo", pasta)
+
+    dados_avaliacao = carregar_json(arquivo_avaliacao)
+
+    dados_treinamento = dados_avaliacao.get(
+        "treinamento",
+        {}
+    )
+
+    epocas_concluidas = int(
+        dados_treinamento.get("epocas_concluidas", 0)
+    )
+
+    epocas_anteriores = int(
+        dados_treinamento.get("epocas_anteriores", 0)
+    )
 
     resume = False
+    continuacao = False
+    epocas_treinamento = args.epochs
+    epocas_meta = args.epochs
 
     if checkpoint.is_file():
-        modelo = YOLO(str(checkpoint))
-        resume = True
 
-        try:
-            dados = torch.load(
-                checkpoint,
-                map_location="cpu",
-                weights_only=False,
+        dados_checkpoint = torch.load(
+            checkpoint,
+            map_location="cpu",
+            weights_only=False
+        )
+
+        epocas_etapa_concluidas = (
+            int(dados_checkpoint.get("epoch", -1)) + 1
+        )
+
+        configuracoes = dados_checkpoint.get(
+            "train_args",
+            {}
+        )
+
+        if not isinstance(configuracoes, dict):
+            configuracoes = {}
+
+        epocas_originais = int(
+            configuracoes.get("epochs", args.epochs)
+        )
+
+        # Recupera a base da etapa atual.
+        base_etapa = epocas_anteriores
+
+        # Confere se o manifesto está atualizado em relação ao checkpoint.
+        epocas_checkpoint_global = (
+            base_etapa + epocas_etapa_concluidas
+        )
+
+        epocas_concluidas = max(
+            epocas_concluidas,
+            epocas_checkpoint_global
+        )
+
+        meta_etapa_anterior = (
+            base_etapa + epocas_originais
+        )
+
+        # Não há necessidade de treinar novamente.
+        if args.epochs <= epocas_concluidas:
+
+            print(
+                f"O modelo já possui {epocas_concluidas} "
+                "épocas concluídas."
             )
 
-            epocas_concluidas = dados.get("epoch", -1) + 1
+            print(
+                f"A meta solicitada é {args.epochs}."
+            )
 
-            if epocas_concluidas >= args.epochs:
-                args.epochs += epocas_concluidas
-                print(
-                    f"Checkpoint com {epocas_concluidas} épocas. "
-                    f"Nova meta: {args.epochs}."
-                )
-            else:
-                print(f"Retomando treinamento da época {epocas_concluidas + 1}.")
+            print(
+                "Nenhum treinamento adicional será realizado."
+            )
 
-        except Exception:
-            print("Checkpoint encontrado. Tentando retomar o treinamento.")
+            return
+
+        # Retoma o treinamento original somente se a meta
+        # solicitada for exatamente a meta daquela etapa.
+        if (
+            epocas_etapa_concluidas < epocas_originais
+            and args.epochs == meta_etapa_anterior
+        ):
+
+            modelo = YOLO(str(checkpoint))
+
+            resume = True
+            continuacao = True
+
+            epocas_anteriores = base_etapa
+            epocas_treinamento = epocas_originais
+            epocas_meta = meta_etapa_anterior
+
+            print(
+                f"Treinamento interrompido na época "
+                f"{epocas_etapa_concluidas}/{epocas_originais} "
+                "da etapa atual."
+            )
+
+            print(
+                f"Retomando treinamento. "
+                f"Meta acumulada: {epocas_meta} épocas."
+            )
+
+        else:
+
+            # A meta mudou. Inicia uma nova etapa usando
+            # os pesos existentes, sem recuperar o otimizador.
+            epocas_anteriores = epocas_concluidas
+
+            epocas_treinamento = (
+                args.epochs - epocas_concluidas
+            )
+
+            epocas_meta = args.epochs
+
+            continuacao = True
+
+            modelo = YOLO(str(checkpoint))
+
+            print(
+                f"Épocas anteriores: {epocas_concluidas}."
+            )
+
+            print(
+                f"Nova meta acumulada: {epocas_meta} épocas."
+            )
+
+            print(
+                f"Épocas adicionais: {epocas_treinamento}."
+            )
 
     else:
-        # Usa os pesos pré-treinados do YOLOv8.
+
         modelo = YOLO("yolov8s.pt")
+
+        epocas_anteriores = 0
+        epocas_concluidas = 0
+        epocas_treinamento = args.epochs
+        epocas_meta = args.epochs
+
         print("Iniciando novo treinamento com YOLOv8s.")
 
+    definir_contexto(
+        modelo="yolo",
+        pasta=pasta,
+        checkpoint_nome="yolo_model.pt",
+        epocas_concluidas=epocas_concluidas,
+        epocas_anteriores=epocas_anteriores,
+        epocas_etapa=epocas_treinamento,
+        epocas_meta=epocas_meta,
+        continuacao=continuacao
+    )
+
+    atualizar_manifesto_avaliacao(
+        modelo="yolo",
+        pasta=pasta,
+        status="Em andamento",
+        epocas_concluidas=epocas_concluidas,
+        epocas_anteriores=epocas_anteriores,
+        epocas_etapa=epocas_treinamento,
+        epocas_meta=epocas_meta,
+        continuacao=continuacao,
+        status_avaliacao="Aguardando validação"
+    )
+
+    atualizar_manifesto_principal(
+        modelo="yolo",
+        pasta=pasta,
+        checkpoint_nome="yolo_model.pt",
+        status="Em andamento",
+        epocas_concluidas=epocas_concluidas,
+        epocas_meta=epocas_meta,
+        continuacao=continuacao
+    )
+
     def salvar_checkpoint(trainer):
-        """Salva somente o último checkpoint do YOLO."""
+        """Copia o último checkpoint salvo pelo Ultralytics."""
+
         checar_temperatura()
 
         pasta_pesos = Path(trainer.save_dir) / "weights"
         origem = pasta_pesos / "last.pt"
 
-        if origem.is_file():
-            shutil.copy2(origem, checkpoint)
+        if not origem.is_file():
+            return
 
-        epoca = trainer.epoch + 1
+        shutil.copy2(origem, checkpoint)
 
-        registrar_manifesto("yolo", pasta, "Em andamento")
+        progresso = (
+            epocas_anteriores + trainer.epoch + 1
+        )
 
-        print(f"Checkpoint salvo: época {epoca}/{args.epochs}")
+        progresso = min(progresso, epocas_meta)
 
-    modelo.add_callback("on_train_batch_end", monitorar_batch)
-    modelo.add_callback("on_train_epoch_end", salvar_checkpoint)
+        atualizar_progresso(progresso)
+
+        atualizar_manifesto_principal(
+            modelo="yolo",
+            pasta=pasta,
+            checkpoint_nome="yolo_model.pt",
+            status="Em andamento",
+            epocas_concluidas=progresso,
+            epocas_meta=epocas_meta,
+            continuacao=continuacao
+        )
+
+        atualizar_manifesto_avaliacao(
+            modelo="yolo",
+            pasta=pasta,
+            status="Em andamento",
+            epocas_concluidas=progresso,
+            epocas_anteriores=epocas_anteriores,
+            epocas_etapa=epocas_treinamento,
+            epocas_meta=epocas_meta,
+            continuacao=continuacao,
+            status_avaliacao="Aguardando validação"
+        )
+
+        print(
+            f"Checkpoint salvo: época "
+            f"{progresso}/{epocas_meta}."
+        )
+
+    monitorar_batch.contador = 0
+
+    modelo.add_callback(
+        "on_train_batch_end",
+        monitorar_batch
+    )
+
+    modelo.add_callback(
+        "on_model_save",
+        salvar_checkpoint
+    )
 
     modelo.train(
         data=str(data_yaml),
-        epochs=args.epochs,
+        epochs=epocas_treinamento,
         batch=args.batch,
         imgsz=args.imgsz,
         device=str(device),
@@ -287,10 +822,54 @@ def treinar_yolo(data_yaml):
         resume=resume,
     )
 
-    registrar_manifesto("yolo", pasta, "Concluído")
+    metricas = extrair_metricas_yolo(modelo)
 
-    print(f"Treinamento concluído. Pesos salvos em: {checkpoint}")
+    epocas_concluidas = epocas_meta
 
+    atualizar_progresso(epocas_concluidas)
+
+    status_avaliacao = (
+        "Concluída"
+        if metricas
+        else "Métricas indisponíveis"
+    )
+
+    atualizar_manifesto_avaliacao(
+        modelo="yolo",
+        pasta=pasta,
+        status="Concluído",
+        epocas_concluidas=epocas_concluidas,
+        epocas_anteriores=epocas_anteriores,
+        epocas_etapa=epocas_treinamento,
+        epocas_meta=epocas_meta,
+        continuacao=continuacao,
+        metricas=metricas,
+        status_avaliacao=status_avaliacao
+    )
+
+    atualizar_manifesto_principal(
+        modelo="yolo",
+        pasta=pasta,
+        checkpoint_nome="yolo_model.pt",
+        status="Concluído",
+        epocas_concluidas=epocas_concluidas,
+        epocas_meta=epocas_meta,
+        continuacao=continuacao
+    )
+
+    print(
+        f"Treinamento concluído. "
+        f"Pesos salvos em: {checkpoint}"
+    )
+
+    print(
+        f"Avaliação registrada em: {arquivo_avaliacao}"
+    )
+
+
+# ============================================================
+# FASTER R-CNN
+# ============================================================
 
 def collate_fn(batch):
     """Agrupa imagens e anotações para o Faster R-CNN."""
@@ -298,81 +877,216 @@ def collate_fn(batch):
 
 
 def treinar_faster():
-    """Treina o Faster R-CNN e salva somente faster_model.pth."""
+    """Treina o Faster R-CNN utilizando os pesos anteriores."""
+
     from torch.utils.data import Dataset, DataLoader
     import torchvision.transforms.functional as TF
-    from torchvision.models.detection import fasterrcnn_resnet50_fpn
-    from torchvision.models.detection import FasterRCNN_ResNet50_FPN_Weights
-    from torchvision.models.detection.faster_rcnn import FastRCNNPredictor
 
-    extensoes = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+    from torchvision.models.detection import (
+        fasterrcnn_resnet50_fpn
+    )
+
+    from torchvision.models.detection import (
+        FasterRCNN_ResNet50_FPN_Weights
+    )
+
+    from torchvision.models.detection.faster_rcnn import (
+        FastRCNNPredictor
+    )
+
+    extensoes = {
+        ".jpg",
+        ".jpeg",
+        ".png",
+        ".bmp",
+        ".webp"
+    }
 
     class RDDDataset(Dataset):
+
         def __init__(self, limite):
-            pasta_imagens = DIR_DATASET / "train" / "images"
-            pasta_labels = DIR_DATASET / "train" / "labels"
+
+            pasta_imagens = (
+                DIR_DATASET / "train" / "images"
+            )
+
+            pasta_labels = (
+                DIR_DATASET / "train" / "labels"
+            )
 
             imagens = [
                 p for p in pasta_imagens.iterdir()
                 if p.suffix.lower() in extensoes
-                and (pasta_labels / f"{p.stem}.txt").is_file()
+                and (
+                    pasta_labels / f"{p.stem}.txt"
+                ).is_file()
             ]
 
             random.seed(42)
-            self.imagens = random.sample(imagens, min(limite, len(imagens)))
+
+            self.imagens = random.sample(
+                imagens,
+                min(limite, len(imagens))
+            )
+
             self.pasta_labels = pasta_labels
 
             if not self.imagens:
-                raise ValueError("Nenhuma imagem com anotação foi encontrada.")
+                raise ValueError(
+                    "Nenhuma imagem com anotação foi encontrada."
+                )
 
         def __len__(self):
             return len(self.imagens)
 
         def __getitem__(self, indice):
+
             caminho = self.imagens[indice]
 
             with Image.open(caminho) as imagem:
+
                 imagem = imagem.convert("RGB")
+
                 largura, altura = imagem.size
+
                 tensor = TF.to_tensor(imagem)
 
             caixas = []
             classes = []
 
-            arquivo_label = self.pasta_labels / f"{caminho.stem}.txt"
+            arquivo_label = (
+                self.pasta_labels / f"{caminho.stem}.txt"
+            )
 
-            for linha in arquivo_label.read_text(encoding="utf-8").splitlines():
+            for linha in arquivo_label.read_text(
+                encoding="utf-8"
+            ).splitlines():
+
                 partes = linha.split()
 
                 if len(partes) < 5:
                     continue
 
-                classe, cx, cy, largura_box, altura_box = map(float, partes[:5])
+                (
+                    classe,
+                    cx,
+                    cy,
+                    largura_box,
+                    altura_box
+                ) = map(float, partes[:5])
 
-                x1 = (cx - largura_box / 2) * largura
-                y1 = (cy - altura_box / 2) * altura
-                x2 = (cx + largura_box / 2) * largura
-                y2 = (cy + altura_box / 2) * altura
+                x1 = (
+                    cx - largura_box / 2
+                ) * largura
+
+                y1 = (
+                    cy - altura_box / 2
+                ) * altura
+
+                x2 = (
+                    cx + largura_box / 2
+                ) * largura
+
+                y2 = (
+                    cy + altura_box / 2
+                ) * altura
 
                 if x2 > x1 + 1 and y2 > y1 + 1:
-                    caixas.append([x1, y1, x2, y2])
-                    classes.append(int(classe) + 1)
+
+                    caixas.append([
+                        x1,
+                        y1,
+                        x2,
+                        y2
+                    ])
+
+                    classes.append(
+                        int(classe) + 1
+                    )
 
             alvo = {
-                "boxes": torch.tensor(caixas, dtype=torch.float32).reshape(-1, 4),
-                "labels": torch.tensor(classes, dtype=torch.int64),
+                "boxes": torch.tensor(
+                    caixas,
+                    dtype=torch.float32
+                ).reshape(-1, 4),
+
+                "labels": torch.tensor(
+                    classes,
+                    dtype=torch.int64
+                ),
             }
 
             return tensor, alvo
 
-    pasta = criar_pasta_treinamento("faster", "faster_model.pth")
+    pasta = criar_pasta_treinamento(
+        "faster",
+        "faster_model.pth"
+    )
+
     checkpoint = pasta / "faster_model.pth"
 
-    # Cria o manifesto antes de iniciar o treinamento.
-    registrar_manifesto("faster", pasta, "Em andamento")
+    arquivo_avaliacao = caminho_avaliacao(
+        "faster",
+        pasta
+    )
 
-    if checkpoint.is_file():
-        print("Carregando pesos anteriores do Faster R-CNN.")
+    dados_avaliacao = carregar_json(
+        arquivo_avaliacao
+    )
+
+    dados_treinamento = dados_avaliacao.get(
+        "treinamento",
+        {}
+    )
+
+    epocas_concluidas = int(
+        dados_treinamento.get("epocas_concluidas", 0)
+    )
+
+    if args.epochs <= epocas_concluidas:
+
+        print(
+            f"O modelo já possui {epocas_concluidas} "
+            "épocas concluídas."
+        )
+
+        print(
+            f"A meta solicitada é {args.epochs}."
+        )
+
+        print(
+            "Nenhum treinamento adicional será realizado."
+        )
+
+        return
+
+    # Ao retomar, utiliza a quantidade efetivamente concluída
+    # como base para calcular as épocas restantes.
+    epocas_anteriores = epocas_concluidas
+
+    epocas_treinamento = (
+        args.epochs - epocas_concluidas
+    )
+
+    continuacao = checkpoint.is_file()
+
+    print(
+        f"Épocas anteriores: {epocas_anteriores}."
+    )
+
+    print(
+        f"Épocas adicionais: {epocas_treinamento}."
+    )
+
+    print(
+        f"Nova meta acumulada: {args.epochs}."
+    )
+
+    if continuacao:
+
+        print(
+            "Carregando pesos anteriores do Faster R-CNN."
+        )
 
         modelo = fasterrcnn_resnet50_fpn(
             weights=None,
@@ -381,7 +1095,10 @@ def treinar_faster():
         )
 
     else:
-        print("Iniciando novo Faster R-CNN.")
+
+        print(
+            "Iniciando novo Faster R-CNN."
+        )
 
         modelo = fasterrcnn_resnet50_fpn(
             weights=FasterRCNN_ResNet50_FPN_Weights.DEFAULT,
@@ -394,15 +1111,38 @@ def treinar_faster():
         5,
     )
 
-    if checkpoint.is_file():
+    if continuacao:
+
         modelo.load_state_dict(
-            torch.load(checkpoint, map_location=device, weights_only=False)
+            torch.load(
+                checkpoint,
+                map_location=device,
+                weights_only=False
+            )
         )
 
     modelo.to(device)
 
-    otimizador = torch.optim.AdamW(modelo.parameters(), lr=1e-4)
-    scaler = torch.amp.GradScaler("cuda", enabled=(device.type == "cuda"))
+    definir_contexto(
+        modelo="faster",
+        pasta=pasta,
+        checkpoint_nome="faster_model.pth",
+        epocas_concluidas=epocas_concluidas,
+        epocas_anteriores=epocas_anteriores,
+        epocas_etapa=epocas_treinamento,
+        epocas_meta=args.epochs,
+        continuacao=continuacao
+    )
+
+    otimizador = torch.optim.AdamW(
+        modelo.parameters(),
+        lr=1e-4
+    )
+
+    scaler = torch.amp.GradScaler(
+        "cuda",
+        enabled=(device.type == "cuda")
+    )
 
     dataset = RDDDataset(args.limit)
 
@@ -414,24 +1154,65 @@ def treinar_faster():
         collate_fn=collate_fn,
     )
 
-    for epoca in range(1, args.epochs + 1):
+    atualizar_manifesto_avaliacao(
+        modelo="faster",
+        pasta=pasta,
+        status="Em andamento",
+        epocas_concluidas=epocas_concluidas,
+        epocas_anteriores=epocas_anteriores,
+        epocas_etapa=epocas_treinamento,
+        epocas_meta=args.epochs,
+        continuacao=continuacao,
+        status_avaliacao="Não realizada"
+    )
+
+    atualizar_manifesto_principal(
+        modelo="faster",
+        pasta=pasta,
+        checkpoint_nome="faster_model.pth",
+        status="Em andamento",
+        epocas_concluidas=epocas_concluidas,
+        epocas_meta=args.epochs,
+        continuacao=continuacao
+    )
+
+    for epoca in range(1, epocas_treinamento + 1):
+
         modelo.train()
+
         perda_total = 0
 
-        for passo, (imagens, alvos) in enumerate(loader, start=1):
+        for passo, (imagens, alvos) in enumerate(
+            loader,
+            start=1
+        ):
+
             if passo % 50 == 0:
                 checar_temperatura()
 
-            imagens = [imagem.to(device) for imagem in imagens]
+            imagens = [
+                imagem.to(device)
+                for imagem in imagens
+            ]
+
             alvos = [
-                {k: v.to(device) for k, v in alvo.items()}
+                {
+                    k: v.to(device)
+                    for k, v in alvo.items()
+                }
                 for alvo in alvos
             ]
 
             otimizador.zero_grad()
 
-            with torch.amp.autocast("cuda", enabled=(device.type == "cuda")):
-                perdas = sum(modelo(imagens, alvos).values())
+            with torch.amp.autocast(
+                device_type=device.type,
+                enabled=(device.type == "cuda")
+            ):
+
+                perdas = sum(
+                    modelo(imagens, alvos).values()
+                )
 
             scaler.scale(perdas).backward()
             scaler.step(otimizador)
@@ -440,35 +1221,120 @@ def treinar_faster():
             perda_total += perdas.item()
 
         # Salva os pesos ao final de cada época.
-        torch.save(modelo.state_dict(), checkpoint)
+        torch.save(
+            modelo.state_dict(),
+            checkpoint
+        )
 
         media = perda_total / len(loader)
 
-        registrar_manifesto("faster", pasta, "Em andamento")
+        epocas_concluidas = (
+            epocas_anteriores + epoca
+        )
+
+        atualizar_progresso(epocas_concluidas)
+
+        atualizar_manifesto_avaliacao(
+            modelo="faster",
+            pasta=pasta,
+            status="Em andamento",
+            epocas_concluidas=epocas_concluidas,
+            epocas_anteriores=epocas_anteriores,
+            epocas_etapa=epocas_treinamento,
+            epocas_meta=args.epochs,
+            continuacao=continuacao,
+            status_avaliacao="Não realizada"
+        )
+
+        atualizar_manifesto_principal(
+            modelo="faster",
+            pasta=pasta,
+            checkpoint_nome="faster_model.pth",
+            status="Em andamento",
+            epocas_concluidas=epocas_concluidas,
+            epocas_meta=args.epochs,
+            continuacao=continuacao
+        )
 
         print(
-            f"Época {epoca}/{args.epochs} - "
+            f"Época {epocas_concluidas}/{args.epochs} - "
             f"Loss: {media:.4f} - Checkpoint salvo."
         )
 
-    registrar_manifesto("faster", pasta, "Concluído")
+    atualizar_manifesto_avaliacao(
+        modelo="faster",
+        pasta=pasta,
+        status="Concluído",
+        epocas_concluidas=args.epochs,
+        epocas_anteriores=epocas_anteriores,
+        epocas_etapa=epocas_treinamento,
+        epocas_meta=args.epochs,
+        continuacao=continuacao,
+        status_avaliacao="Pendente"
+    )
 
-    print(f"Treinamento concluído. Pesos salvos em: {checkpoint}")
+    atualizar_manifesto_principal(
+        modelo="faster",
+        pasta=pasta,
+        checkpoint_nome="faster_model.pth",
+        status="Concluído",
+        epocas_concluidas=args.epochs,
+        epocas_meta=args.epochs,
+        continuacao=continuacao
+    )
 
+    print(
+        f"Treinamento concluído. "
+        f"Pesos salvos em: {checkpoint}"
+    )
+
+    print(
+        f"Manifesto individual: {arquivo_avaliacao}"
+    )
+
+
+# ============================================================
+# EXECUÇÃO PRINCIPAL
+# ============================================================
 
 if __name__ == "__main__":
+
     try:
+
         data_yaml = validar_dados()
 
         if args.target == "yolo":
             treinar_yolo(data_yaml)
+
         else:
             treinar_faster()
 
     except KeyboardInterrupt:
-        print("\nTreinamento interrompido. Os últimos checkpoints foram preservados.")
+
+        registrar_status_final("Interrompido")
+
+        print(
+            "\nTreinamento interrompido. "
+            "Os últimos checkpoints foram preservados."
+        )
+
+    except Exception:
+
+        registrar_status_final("Erro")
+
+        import traceback
+
+        traceback.print_exc()
+
+        print(
+            "\nOcorreu um erro durante o treinamento. "
+            "Verifique o traceback acima."
+        )
 
     finally:
-        # Remove somente os arquivos temporários deste treinamento.
+
         if DIR_TEMP.exists():
-            shutil.rmtree(DIR_TEMP, ignore_errors=True)
+            shutil.rmtree(
+                DIR_TEMP,
+                ignore_errors=True
+            )
