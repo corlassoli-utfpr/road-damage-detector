@@ -341,10 +341,12 @@ def calcular_metricas(predicoes, anotacoes):
     return {"geral": geral, "classes": por_classe}
 
 
-def medir_inferencia(imagens, modelo, eh_yolo):
-    """Mede tempo médio de inferência, excluindo carregamento do modelo."""
+def medir_inferencia(caminhos, modelo, eh_yolo):
+    """Mede tempo médio de inferência, excluindo carregamento e leitura."""
     tempos = []
-    for imagem in imagens:
+    for caminho in caminhos:
+        with Image.open(caminho) as original:
+            imagem = original.convert("RGB")
         sincronizar_gpu()
         inicio = time.perf_counter()
         detectar(imagem, modelo, eh_yolo, AP_CONF_THRESHOLD)
@@ -376,7 +378,6 @@ def avaliar_modelos(yolo, faster):
 
     print(f"\nAvaliação quantitativa: {len(caminhos)} imagens de validação.")
     predicoes_yolo, predicoes_faster, anotacoes = [], [], []
-    imagens_rgb = []
 
     for indice, caminho in enumerate(caminhos, start=1):
         print(f"\rValidando {indice}/{len(caminhos)}: {caminho.name}", end="", flush=True)
@@ -387,8 +388,6 @@ def avaliar_modelos(yolo, faster):
         anotacoes.append(
             carregar_anotacoes(pasta_labels / f"{caminho.stem}.txt", largura, altura)
         )
-        imagens_rgb.append(imagem)
-
         predicoes_yolo.append(detectar(imagem, yolo, True, AP_CONF_THRESHOLD))
         predicoes_faster.append(detectar(imagem, faster, False, AP_CONF_THRESHOLD))
 
@@ -397,8 +396,8 @@ def avaliar_modelos(yolo, faster):
     metricas_faster = calcular_metricas(predicoes_faster, anotacoes)
 
     print("Medindo velocidade de inferência...")
-    velocidade_yolo = medir_inferencia(imagens_rgb, yolo, True)
-    velocidade_faster = medir_inferencia(imagens_rgb, faster, False)
+    velocidade_yolo = medir_inferencia(caminhos, yolo, True)
+    velocidade_faster = medir_inferencia(caminhos, faster, False)
 
     return {
         "quantidade_imagens": len(caminhos),
