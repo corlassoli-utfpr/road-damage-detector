@@ -401,7 +401,7 @@ def atualizar_manifesto_avaliacao(
         "tamanho_imagem": args.imgsz,
         "dispositivo": str(device),
         "workers": args.workers,
-        "dataset": str(DIR_DATASET),
+        "dataset": DIR_DATASET.name,
         "continuacao": continuacao
     }
 
