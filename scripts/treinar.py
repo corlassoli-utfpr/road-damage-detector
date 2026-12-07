@@ -11,7 +11,6 @@ import os
 import json
 import argparse
 import datetime
-import random
 import shutil
 import subprocess
 import time
@@ -21,7 +20,6 @@ from pathlib import Path
 import torch
 import yaml
 from dotenv import load_dotenv
-from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parent.parent
