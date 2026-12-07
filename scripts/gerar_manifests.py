@@ -32,6 +32,7 @@ def carregar_json(caminho):
 
 
 def salvar_json(caminho, dados):
+    """Salva um dicionário em arquivo JSON formatado."""
     caminho.parent.mkdir(parents=True, exist_ok=True)
     with caminho.open("w", encoding="utf-8") as arquivo:
         json.dump(dados, arquivo, ensure_ascii=False, indent=4)
@@ -57,6 +58,7 @@ def listar_avaliacoes(pasta_modelo, nome_treinamento):
 
 
 def atualizar_manifesto(modelo, nome_checkpoint):
+    """Atualiza o manifest.json principal com base na última avaliação."""
     pasta_modelo = MODELS_DIR / modelo
     if not pasta_modelo.is_dir():
         print(f"Pasta não encontrada: {pasta_modelo}")
@@ -103,6 +105,7 @@ def atualizar_manifesto(modelo, nome_checkpoint):
 
 
 def main():
+    """Executa a atualização dos manifestos de todos os modelos."""
     for modelo, checkpoint in MODELOS.items():
         atualizar_manifesto(modelo, checkpoint)
 

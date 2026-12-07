@@ -10,9 +10,11 @@ from torchvision.transforms import functional as TF
 
 
 class RDDDataset(Dataset):
+    """Dataset PyTorch para imagens e anotações do RDD2022."""
     EXTENSOES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
     def __init__(self, limite, dir_dataset):
+        """Inicializa o dataset filtrando imagens com rótulos válidos."""
         pasta_imagens = dir_dataset / "train" / "images"
         self.pasta_labels = dir_dataset / "train" / "labels"
 
@@ -31,9 +33,11 @@ class RDDDataset(Dataset):
         self.imagens = imagens
 
     def __len__(self):
+        """Retorna a quantidade total de imagens no dataset."""
         return len(self.imagens)
 
     def __getitem__(self, indice):
+        """Carrega uma imagem e converte suas caixas YOLO para xyxy."""
         caminho = self.imagens[indice]
         arquivo_label = self.pasta_labels / f"{caminho.stem}.txt"
 
@@ -78,4 +82,5 @@ class RDDDataset(Dataset):
 
 
 def collate_fn(batch):
+    """Agrupa amostras do DataLoader em tuplas de imagens e alvos."""
     return tuple(zip(*batch))

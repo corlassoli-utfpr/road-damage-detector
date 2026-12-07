@@ -6,6 +6,7 @@ from dataset_rdd import RDDDataset, collate_fn
 
 
 def treinar_faster(ctx):
+    """Executa o treinamento do Faster R-CNN com retomada e checkpoints por época."""
     args = ctx.args
     device = ctx.device
     DIR_DATASET = ctx.DIR_DATASET

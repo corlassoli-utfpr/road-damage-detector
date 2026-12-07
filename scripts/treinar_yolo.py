@@ -5,6 +5,7 @@ import torch
 
 
 def treinar_yolo(data_yaml, ctx):
+    """Executa o treinamento do YOLOv8 com retomada e salvamento por época."""
     args = ctx.args
     device = ctx.device
     DIR_TEMP = ctx.DIR_TEMP
@@ -92,6 +93,7 @@ def treinar_yolo(data_yaml, ctx):
     )
 
     def salvar_checkpoint(trainer):
+        """Salva o checkpoint da época atual e atualiza os manifestos."""
         checar_temperatura()
         origem = Path(trainer.save_dir) / "weights" / "last.pt"
         if not origem.is_file():
@@ -142,6 +144,7 @@ def treinar_yolo(data_yaml, ctx):
 
 
 def extrair_metricas_yolo(modelo):
+    """Extrai métricas finais de validação do treinador YOLO."""
     treinador = getattr(modelo, "trainer", None)
     if treinador is None:
         return {}
