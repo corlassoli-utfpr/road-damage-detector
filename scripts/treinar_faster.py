@@ -69,7 +69,6 @@ def treinar_faster(ctx):
     )
 
     otimizador = torch.optim.AdamW(modelo.parameters(), lr=1e-4)
-    scaler = torch.amp.GradScaler("cuda", enabled=(device.type == "cuda"))
     dataset = RDDDataset(args.limit, DIR_DATASET)
     total_imagens = sum(
         1 for p in (DIR_DATASET / "train" / "images").iterdir()
@@ -115,10 +114,8 @@ def treinar_faster(ctx):
             alvos = [{k: v.to(device) for k, v in alvo.items()} for alvo in alvos]
             otimizador.zero_grad()
 
-            with torch.amp.autocast(
-                device_type=device.type, enabled=(device.type == "cuda")
-            ):
-                perdas = sum(modelo(imagens, alvos).values())
+            # Usa precisão total para reduzir o risco de instabilidade numérica.
+            perdas = sum(modelo(imagens, alvos).values())
 
             if not torch.isfinite(perdas):
                 raise RuntimeError(
@@ -126,9 +123,8 @@ def treinar_faster(ctx):
                     "Treinamento interrompido para evitar salvar pesos corrompidos."
                 )
 
-            scaler.scale(perdas).backward()
-            scaler.step(otimizador)
-            scaler.update()
+            perdas.backward()
+            otimizador.step()
 
             valor_perda = perdas.item()
             perda_total += valor_perda
