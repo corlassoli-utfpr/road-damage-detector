@@ -1,5 +1,6 @@
 """Dataset RDD2022 com anotações no formato YOLO."""
 
+import math
 import random
 
 import torch
@@ -51,10 +52,18 @@ class RDDDataset(Dataset):
             except ValueError:
                 continue
 
-            x1 = (cx - largura_box / 2) * largura
-            y1 = (cy - altura_box / 2) * altura
-            x2 = (cx + largura_box / 2) * largura
-            y2 = (cy + altura_box / 2) * altura
+            valores = (classe, cx, cy, largura_box, altura_box)
+            if not all(math.isfinite(valor) for valor in valores):
+                continue
+            if not classe.is_integer() or not 0 <= classe <= 3:
+                continue
+            if largura_box <= 0 or altura_box <= 0:
+                continue
+
+            x1 = max(0, (cx - largura_box / 2) * largura)
+            y1 = max(0, (cy - altura_box / 2) * altura)
+            x2 = min(largura, (cx + largura_box / 2) * largura)
+            y2 = min(altura, (cy + altura_box / 2) * altura)
 
             if x2 > x1 + 1 and y2 > y1 + 1:
                 caixas.append([x1, y1, x2, y2])
