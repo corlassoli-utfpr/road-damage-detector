@@ -1,22 +1,19 @@
 """
-Comparação visual e quantitativa entre YOLOv8 e Faster R-CNN.
-
-A comparação quantitativa utiliza o conjunto de validação do RDD2022,
-com as mesmas imagens e anotações para os dois modelos.
+Comparação visual e quantitativa entre YOLOv8 e Faster R-CNN no RDD2022.
 """
 
-import os
 import csv
-import json
-import time
 import datetime
-from pathlib import Path
+import json
+import os
+import time
 from collections import defaultdict
+from pathlib import Path
 
-import torch
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import torch
 from dotenv import load_dotenv
 from PIL import Image, ImageDraw, ImageFont
 from torchvision.transforms import functional as F
@@ -28,8 +25,8 @@ load_dotenv(ROOT / ".env")
 
 def caminho_env(nome, padrao):
     """Resolve caminhos relativos à raiz do projeto."""
-    caminho = Path(os.getenv(nome, padrao))
-    return caminho if caminho.is_absolute() else ROOT / caminho
+    p = Path(os.getenv(nome, padrao))
+    return p if p.is_absolute() else ROOT / p
 
 
 DIR_DATASET = caminho_env("DATASET_DIR", "./dataset_rdd")
@@ -40,55 +37,38 @@ DIR_MODELS = caminho_env("MODELS_DIR", "./modelos")
 IMAGE_SIZE = int(os.getenv("IMAGE_SIZE", 640))
 CONF_MIN = float(os.getenv("CONF_THRESHOLD", 0.05))
 DEVICE = os.getenv("DEVICE", "auto").lower()
-
 if DEVICE == "auto":
     DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-
 if DEVICE == "cuda" and not torch.cuda.is_available():
     raise RuntimeError("CUDA foi solicitada, mas não está disponível.")
 
-CLASS_NAMES = {
-    0: "D00",
-    1: "D10",
-    2: "D20",
-    3: "D40",
-}
+CLASS_NAMES = {0: "D00", 1: "D10", 2: "D20", 3: "D40"}
 IOU_THRESHOLDS = [round(0.50 + 0.05 * i, 2) for i in range(10)]
 AP_CONF_THRESHOLD = 0.001
 EXTENSOES = {".jpg", ".jpeg", ".png", ".jfif", ".webp", ".bmp"}
 
 
 def caminho_longo(caminho):
-    """Suporte a caminhos longos no Windows."""
-    caminho = str(caminho.resolve())
-    if os.name == "nt" and not caminho.startswith("\\\\?\\"):
-        return "\\\\?\\" + caminho
-    return caminho
+    """Retorna o caminho com prefixo estendido no Windows."""
+    s = str(caminho.resolve())
+    return f"\\\\?\\{s}" if os.name == "nt" and not s.startswith("\\\\?\\") else s
 
 
 def localizar_checkpoint(modelo, nome_arquivo):
-    """Localiza o checkpoint do treinamento mais recente."""
+    """Localiza o checkpoint mais recente do modelo informado."""
     pasta_modelo = DIR_MODELS / modelo
     if not pasta_modelo.is_dir():
         raise FileNotFoundError(f"Pasta de treinamentos não encontrada: {pasta_modelo}")
-
-    treinamentos = [
-        pasta for pasta in pasta_modelo.iterdir()
-        if pasta.is_dir() and (pasta / nome_arquivo).is_file()
-    ]
-    if not treinamentos:
-        raise FileNotFoundError(
-            f"Nenhum checkpoint {nome_arquivo} encontrado em {pasta_modelo}"
-        )
-
-    treinamento = max(treinamentos, key=lambda pasta: pasta.stat().st_mtime)
-    checkpoint = treinamento / nome_arquivo
-    print(f"Treinamento selecionado ({modelo}): {treinamento.name}")
-    return checkpoint
+    treinos = [p for p in pasta_modelo.iterdir() if p.is_dir() and (p / nome_arquivo).is_file()]
+    if not treinos:
+        raise FileNotFoundError(f"Nenhum checkpoint {nome_arquivo} encontrado em {pasta_modelo}")
+    treino = max(treinos, key=lambda p: p.stat().st_mtime)
+    print(f"Treinamento selecionado ({modelo}): {treino.name}")
+    return treino / nome_arquivo
 
 
 def carregar_modelos():
-    """Carrega os pesos mais recentes dos dois modelos."""
+    """Carrega os pesos mais recentes de YOLOv8 e Faster R-CNN."""
     pesos_yolo = localizar_checkpoint("yolo", "yolo_model.pt")
     pesos_faster = localizar_checkpoint("faster", "faster_model.pth")
 
@@ -100,75 +80,47 @@ def carregar_modelos():
     from torchvision.models.detection.faster_rcnn import FastRCNNPredictor
 
     faster = fasterrcnn_resnet50_fpn(
-        weights=None,
-        min_size=IMAGE_SIZE,
-        max_size=IMAGE_SIZE,
-        box_score_thresh=AP_CONF_THRESHOLD,
+        weights=None, min_size=IMAGE_SIZE, max_size=IMAGE_SIZE, box_score_thresh=AP_CONF_THRESHOLD
     )
-    faster.roi_heads.box_predictor = FastRCNNPredictor(
-        faster.roi_heads.box_predictor.cls_score.in_features, 5
-    )
-    estado = torch.load(pesos_faster, map_location=DEVICE, weights_only=False)
-    faster.load_state_dict(estado)
-    faster.to(DEVICE)
-    faster.eval()
-
+    faster.roi_heads.box_predictor = FastRCNNPredictor(faster.roi_heads.box_predictor.cls_score.in_features, 5)
+    faster.load_state_dict(torch.load(pesos_faster, map_location=DEVICE, weights_only=False))
+    faster.to(DEVICE).eval()
     return yolo, faster, pesos_yolo, pesos_faster
 
 
 def sincronizar_gpu():
+    """Sincroniza a GPU para medição precisa do tempo de inferência."""
     if DEVICE == "cuda":
         torch.cuda.synchronize()
 
 
 def detectar(imagem, modelo, eh_yolo, confianca=CONF_MIN):
-    """Executa inferência e retorna caixas, classes e confiança."""
-    deteccoes = []
-
+    """Executa inferência e retorna lista de {box, class_id, score}."""
+    dets = []
     if eh_yolo:
-        resultados = modelo.predict(
-            imagem,
-            imgsz=IMAGE_SIZE,
-            conf=confianca,
-            max_det=100,
-            device=DEVICE,
-            verbose=False,
-        )
-        for resultado in resultados:
-            for caixa in resultado.boxes:
-                deteccoes.append({
-                    "box": caixa.xyxy[0].detach().cpu().tolist(),
-                    "class_id": int(caixa.cls[0]),
-                    "score": float(caixa.conf[0]),
+        for res in modelo.predict(imagem, imgsz=IMAGE_SIZE, conf=confianca, max_det=100, device=DEVICE, verbose=False):
+            for c in res.boxes:
+                dets.append({
+                    "box": c.xyxy[0].detach().cpu().tolist(),
+                    "class_id": int(c.cls[0]),
+                    "score": float(c.conf[0]),
                 })
     else:
-        imagem_tensor = F.to_tensor(imagem).to(DEVICE)
         with torch.no_grad():
-            resultado = modelo([imagem_tensor])[0]
+            res = modelo([F.to_tensor(imagem).to(DEVICE)])[0]
+        for box, score, cls in zip(res["boxes"], res["scores"], res["labels"]):
+            s = float(score.item())
+            if s >= confianca:
+                dets.append({"box": box.detach().cpu().tolist(), "class_id": int(cls.item()) - 1, "score": s})
 
-        for caixa, score, classe in zip(
-            resultado["boxes"], resultado["scores"], resultado["labels"]
-        ):
-            score = float(score.item())
-            if score >= confianca:
-                deteccoes.append({
-                    "box": caixa.detach().cpu().tolist(),
-                    "class_id": int(classe.item()) - 1,
-                    "score": score,
-                })
-
-    return [
-        item for item in deteccoes
-        if 0 <= item["class_id"] < len(CLASS_NAMES)
-    ]
+    return [d for d in dets if 0 <= d["class_id"] < len(CLASS_NAMES)]
 
 
 def carregar_anotacoes(caminho_label, largura, altura):
-    """Lê anotações YOLO e converte caixas para coordenadas xyxy."""
+    """Lê anotações no formato YOLO e converte para coordenadas xyxy."""
     caixas = defaultdict(list)
     if not caminho_label.is_file():
         raise FileNotFoundError(f"Anotação não encontrada: {caminho_label}")
-
     for linha in caminho_label.read_text(encoding="utf-8").splitlines():
         partes = linha.split()
         if len(partes) < 5:
@@ -177,405 +129,284 @@ def carregar_anotacoes(caminho_label, largura, altura):
             classe, cx, cy, w, h = map(float, partes[:5])
         except ValueError:
             continue
-
-        if not classe.is_integer() or int(classe) not in CLASS_NAMES:
+        if not classe.is_integer() or int(classe) not in CLASS_NAMES or w <= 0 or h <= 0:
             continue
-        if w <= 0 or h <= 0:
-            continue
-
-        x1 = max(0.0, (cx - w / 2) * largura)
-        y1 = max(0.0, (cy - h / 2) * altura)
-        x2 = min(float(largura), (cx + w / 2) * largura)
-        y2 = min(float(altura), (cy + h / 2) * altura)
+        x1, y1 = max(0.0, (cx - w / 2) * largura), max(0.0, (cy - h / 2) * altura)
+        x2, y2 = min(float(largura), (cx + w / 2) * largura), min(float(altura), (cy + h / 2) * altura)
         if x2 > x1 and y2 > y1:
             caixas[int(classe)].append([x1, y1, x2, y2])
-
     return caixas
 
 
-def calcular_iou(caixa_a, caixa_b):
-    """Calcula IoU entre duas caixas xyxy."""
-    x1 = max(caixa_a[0], caixa_b[0])
-    y1 = max(caixa_a[1], caixa_b[1])
-    x2 = min(caixa_a[2], caixa_b[2])
-    y2 = min(caixa_a[3], caixa_b[3])
-
-    intersecao = max(0.0, x2 - x1) * max(0.0, y2 - y1)
-    area_a = max(0.0, caixa_a[2] - caixa_a[0]) * max(0.0, caixa_a[3] - caixa_a[1])
-    area_b = max(0.0, caixa_b[2] - caixa_b[0]) * max(0.0, caixa_b[3] - caixa_b[1])
-    uniao = area_a + area_b - intersecao
-    return intersecao / uniao if uniao > 0 else 0.0
+def calcular_iou(a, b):
+    """Calcula a interseção sobre união (IoU) entre duas caixas xyxy."""
+    inter = max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    area_a = max(0.0, a[2] - a[0]) * max(0.0, a[3] - a[1])
+    area_b = max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+    uniao = area_a + area_b - inter
+    return inter / uniao if uniao > 0 else 0.0
 
 
 def avaliar_correspondencias(predicoes, anotacoes, classe, limiar_iou, confianca=None):
-    """Associa previsões aos objetos reais por IoU, sem repetir correspondências."""
+    """Associa previsões às anotações reais por IoU sem duplicidades."""
     total_gt = sum(len(item.get(classe, [])) for item in anotacoes)
-    candidatos = []
-
-    for indice, deteccoes in enumerate(predicoes):
-        for deteccao in deteccoes:
-            if deteccao["class_id"] != classe:
-                continue
-            if confianca is not None and deteccao["score"] < confianca:
-                continue
-            candidatos.append((deteccao["score"], indice, deteccao["box"]))
-
+    candidatos = [
+        (d["score"], idx, d["box"])
+        for idx, dets in enumerate(predicoes)
+        for d in dets
+        if d["class_id"] == classe and (confianca is None or d["score"] >= confianca)
+    ]
     candidatos.sort(key=lambda item: item[0], reverse=True)
+
     encontrados = [set() for _ in anotacoes]
-    verdadeiros = []
-    falsos = []
-
-    for score, indice, caixa in candidatos:
-        caixas_reais = anotacoes[indice].get(classe, [])
-        melhor_iou = 0.0
-        melhor_indice = None
-
-        for indice_gt, caixa_real in enumerate(caixas_reais):
-            if indice_gt in encontrados[indice]:
-                continue
-            iou = calcular_iou(caixa, caixa_real)
-            if iou > melhor_iou:
-                melhor_iou = iou
-                melhor_indice = indice_gt
-
-        if melhor_indice is not None and melhor_iou >= limiar_iou:
-            encontrados[indice].add(melhor_indice)
-            verdadeiros.append(1)
-            falsos.append(0)
+    tp, fp = [], []
+    for _, idx, caixa in candidatos:
+        reais = anotacoes[idx].get(classe, [])
+        melhor_iou, melhor_gt = 0.0, None
+        for gt_idx, real in enumerate(reais):
+            if gt_idx not in encontrados[idx]:
+                iou = calcular_iou(caixa, real)
+                if iou > melhor_iou:
+                    melhor_iou, melhor_gt = iou, gt_idx
+        if melhor_gt is not None and melhor_iou >= limiar_iou:
+            encontrados[idx].add(melhor_gt)
+            tp.append(1); fp.append(0)
         else:
-            verdadeiros.append(0)
-            falsos.append(1)
-
-    return verdadeiros, falsos, total_gt
+            tp.append(0); fp.append(1)
+    return tp, fp, total_gt
 
 
-def calcular_ap(verdadeiros, falsos, total_gt):
-    """Calcula Average Precision pela área sob a curva precisão-recall."""
+def calcular_ap(tp, fp, total_gt):
+    """Calcula a Average Precision (AP) interpolada em 101 pontos."""
     if total_gt == 0:
         return None
-    if not verdadeiros:
+    if not tp:
         return 0.0
 
-    acumulado_tp = []
-    acumulado_fp = []
-    soma_tp = soma_fp = 0
+    recalls, precisions = [0.0], [1.0]
+    tp_acum = fp_acum = 0
+    for t, f in zip(tp, fp):
+        tp_acum += t
+        fp_acum += f
+        recalls.append(tp_acum / total_gt)
+        precisions.append(tp_acum / (tp_acum + fp_acum))
+    recalls.append(1.0)
+    precisions.append(0.0)
 
-    for tp, fp in zip(verdadeiros, falsos):
-        soma_tp += tp
-        soma_fp += fp
-        acumulado_tp.append(soma_tp)
-        acumulado_fp.append(soma_fp)
+    for i in range(len(precisions) - 2, -1, -1):
+        precisions[i] = max(precisions[i], precisions[i + 1])
 
-    recalls = [valor / total_gt for valor in acumulado_tp]
-    precisions = [
-        tp / (tp + fp) if tp + fp else 0.0
-        for tp, fp in zip(acumulado_tp, acumulado_fp)
-    ]
-
-    recalls = [0.0] + recalls + [1.0]
-    precisions = [0.0] + precisions + [0.0]
-
-    for indice in range(len(precisions) - 2, -1, -1):
-        precisions[indice] = max(precisions[indice], precisions[indice + 1])
-
-    ap = 0.0
-    for indice in range(1, len(recalls)):
-        if recalls[indice] != recalls[indice - 1]:
-            ap += (recalls[indice] - recalls[indice - 1]) * precisions[indice]
-    return ap
+    pontos = [i / 100 for i in range(101)]
+    area = 0.0
+    for r_alvo in pontos:
+        vals = [p for r, p in zip(recalls, precisions) if r >= r_alvo]
+        if vals:
+            area += max(vals)
+    return area / len(pontos)
 
 
 def calcular_metricas(predicoes, anotacoes):
-    """Calcula Precision, Recall, mAP50 e mAP50-95 por classe e no geral."""
+    """Calcula Precision, Recall, mAP50 e mAP50-95 por classe e geral."""
     por_classe = {}
-    ap_por_limiar = {limiar: [] for limiar in IOU_THRESHOLDS}
+    ap_por_limiar = {lim: [] for lim in IOU_THRESHOLDS}
     total_tp = total_fp = total_gt = 0
 
     for classe, nome in CLASS_NAMES.items():
-        tp50, fp50, quantidade_gt = avaliar_correspondencias(
-            predicoes, anotacoes, classe, 0.50, CONF_MIN
-        )
-        tp_count = sum(tp50)
-        fp_count = sum(fp50)
-        total_tp += tp_count
-        total_fp += fp_count
-        total_gt += quantidade_gt
-
-        precisao = tp_count / (tp_count + fp_count) if tp_count + fp_count else 0.0
-        recall = tp_count / quantidade_gt if quantidade_gt else 0.0
+        tp50, fp50, gt = avaliar_correspondencias(predicoes, anotacoes, classe, 0.50, CONF_MIN)
+        tp_c, fp_c = sum(tp50), sum(fp50)
+        total_tp += tp_c; total_fp += fp_c; total_gt += gt
 
         aps = []
-        for limiar in IOU_THRESHOLDS:
-            tp, fp, gt = avaliar_correspondencias(
-                predicoes, anotacoes, classe, limiar
-            )
-            ap = calcular_ap(tp, fp, gt)
+        for lim in IOU_THRESHOLDS:
+            tp, fp, q_gt = avaliar_correspondencias(predicoes, anotacoes, classe, lim)
+            ap = calcular_ap(tp, fp, q_gt)
             if ap is not None:
                 aps.append(ap)
-                ap_por_limiar[limiar].append(ap)
+                ap_por_limiar[lim].append(ap)
 
         por_classe[nome] = {
-            "precision": precisao,
-            "recall": recall,
+            "precision": tp_c / (tp_c + fp_c) if tp_c + fp_c else 0.0,
+            "recall": tp_c / gt if gt else 0.0,
             "map50": aps[0] if aps else None,
             "map50_95": sum(aps) / len(aps) if aps else None,
-            "instances": quantidade_gt,
+            "instances": gt,
         }
 
-    classes_validas = [
-        item for item in por_classe.values() if item["instances"] > 0
-    ]
-    precision_geral = total_tp / (total_tp + total_fp) if total_tp + total_fp else 0.0
-    recall_geral = total_tp / total_gt if total_gt else 0.0
-
-    map50_valores = ap_por_limiar[0.5]
-    todos_aps = [valor for valores in ap_por_limiar.values() for valor in valores]
-
+    todos_aps = [v for vals in ap_por_limiar.values() for v in vals]
     geral = {
-        "precision": precision_geral,
-        "recall": recall_geral,
-        "map50": sum(map50_valores) / len(map50_valores) if map50_valores else 0.0,
+        "precision": total_tp / (total_tp + total_fp) if total_tp + total_fp else 0.0,
+        "recall": total_tp / total_gt if total_gt else 0.0,
+        "map50": sum(ap_por_limiar[0.5]) / len(ap_por_limiar[0.5]) if ap_por_limiar[0.5] else 0.0,
         "map50_95": sum(todos_aps) / len(todos_aps) if todos_aps else 0.0,
         "instances": total_gt,
     }
-
     return {"geral": geral, "classes": por_classe}
 
 
 def medir_inferencia(caminhos, modelo, eh_yolo):
-    """Mede tempo médio de inferência, excluindo carregamento e leitura."""
+    """Mede o tempo médio de inferência (ms) e a taxa em FPS."""
     tempos = []
     for caminho in caminhos:
-        with Image.open(caminho) as original:
-            imagem = original.convert("RGB")
+        with Image.open(caminho) as orig:
+            img = orig.convert("RGB")
         sincronizar_gpu()
-        inicio = time.perf_counter()
-        detectar(imagem, modelo, eh_yolo, AP_CONF_THRESHOLD)
+        t0 = time.perf_counter()
+        detectar(img, modelo, eh_yolo, AP_CONF_THRESHOLD)
         sincronizar_gpu()
-        tempos.append(time.perf_counter() - inicio)
-
+        tempos.append(time.perf_counter() - t0)
+    total = sum(tempos)
     return {
-        "tempo_medio_ms": (sum(tempos) / len(tempos)) * 1000 if tempos else 0.0,
-        "fps": len(tempos) / sum(tempos) if tempos and sum(tempos) > 0 else 0.0,
+        "tempo_medio_ms": (total / len(tempos)) * 1000 if tempos else 0.0,
+        "fps": len(tempos) / total if total > 0 else 0.0,
     }
 
 
 def avaliar_modelos(yolo, faster):
-    """Avalia os dois modelos no mesmo conjunto de validação."""
-    pasta_imagens = DIR_DATASET / "val" / "images"
-    pasta_labels = DIR_DATASET / "val" / "labels"
-
-    if not pasta_imagens.is_dir() or not pasta_labels.is_dir():
-        raise FileNotFoundError(
-            "A avaliação exige dataset_rdd/val/images e dataset_rdd/val/labels."
-        )
-
-    caminhos = sorted(
-        p for p in pasta_imagens.iterdir()
-        if p.is_file() and p.suffix.lower() in EXTENSOES
-    )
+    """Avalia quantitativamente os dois modelos no conjunto de validação."""
+    pasta_imgs, pasta_lbls = DIR_DATASET / "val" / "images", DIR_DATASET / "val" / "labels"
+    if not pasta_imgs.is_dir() or not pasta_lbls.is_dir():
+        raise FileNotFoundError("A avaliação exige dataset_rdd/val/images e dataset_rdd/val/labels.")
+    caminhos = sorted(p for p in pasta_imgs.iterdir() if p.is_file() and p.suffix.lower() in EXTENSOES)
     if not caminhos:
-        raise ValueError(f"Nenhuma imagem encontrada em {pasta_imagens}")
+        raise ValueError(f"Nenhuma imagem encontrada em {pasta_imgs}")
 
     print(f"\nAvaliação quantitativa: {len(caminhos)} imagens de validação.")
-    predicoes_yolo, predicoes_faster, anotacoes = [], [], []
-
-    for indice, caminho in enumerate(caminhos, start=1):
-        print(f"\rValidando {indice}/{len(caminhos)}: {caminho.name}", end="", flush=True)
-        with Image.open(caminho) as original:
-            imagem = original.convert("RGB")
-
-        largura, altura = imagem.size
-        anotacoes.append(
-            carregar_anotacoes(pasta_labels / f"{caminho.stem}.txt", largura, altura)
-        )
-        predicoes_yolo.append(detectar(imagem, yolo, True, AP_CONF_THRESHOLD))
-        predicoes_faster.append(detectar(imagem, faster, False, AP_CONF_THRESHOLD))
+    pred_yolo, pred_faster, anotacoes = [], [], []
+    for i, cam in enumerate(caminhos, 1):
+        print(f"\rValidando {i}/{len(caminhos)}: {cam.name}", end="", flush=True)
+        with Image.open(cam) as orig:
+            img = orig.convert("RGB")
+        anotacoes.append(carregar_anotacoes(pasta_lbls / f"{cam.stem}.txt", *img.size))
+        pred_yolo.append(detectar(img, yolo, True, AP_CONF_THRESHOLD))
+        pred_faster.append(detectar(img, faster, False, AP_CONF_THRESHOLD))
 
     print("\nCalculando métricas...")
-    metricas_yolo = calcular_metricas(predicoes_yolo, anotacoes)
-    metricas_faster = calcular_metricas(predicoes_faster, anotacoes)
-
+    m_yolo, m_faster = calcular_metricas(pred_yolo, anotacoes), calcular_metricas(pred_faster, anotacoes)
     print("Medindo velocidade de inferência...")
-    velocidade_yolo = medir_inferencia(caminhos, yolo, True)
-    velocidade_faster = medir_inferencia(caminhos, faster, False)
-
     return {
         "quantidade_imagens": len(caminhos),
-        "metricas": {"yolo": metricas_yolo, "faster": metricas_faster},
-        "velocidade": {"yolo": velocidade_yolo, "faster": velocidade_faster},
+        "metricas": {"yolo": m_yolo, "faster": m_faster},
+        "velocidade": {"yolo": medir_inferencia(caminhos, yolo, True), "faster": medir_inferencia(caminhos, faster, False)},
     }
 
 
-def desenhar_comparativo(caminho, deteccoes_yolo, deteccoes_faster, pasta_saida):
-    """Desenha os resultados dos modelos lado a lado."""
-    with Image.open(caminho) as imagem:
-        imagem = imagem.convert("RGB")
-
-    largura, altura = imagem.size
-    canvas = Image.new("RGB", (largura * 2, altura), "white")
-    canvas.paste(imagem, (0, 0))
-    canvas.paste(imagem, (largura, 0))
-    desenho = ImageDraw.Draw(canvas)
-
+def desenhar_comparativo(caminho, det_yolo, det_faster, pasta_saida):
+    """Gera imagem lado a lado com detecções de YOLOv8 e Faster R-CNN."""
+    with Image.open(caminho) as orig:
+        img = orig.convert("RGB")
+    w, h = img.size
+    canvas = Image.new("RGB", (w * 2, h), (255, 255, 255))
+    canvas.paste(img, (0, 0)); canvas.paste(img, (w, 0))
+    draw = ImageDraw.Draw(canvas)
     try:
-        fonte = ImageFont.truetype("arial.ttf", 16)
+        font = ImageFont.truetype("arial.ttf", 16)
     except OSError:
-        fonte = ImageFont.load_default()
+        font = ImageFont.load_default()
 
-    def desenhar_caixas(deteccoes, deslocamento, cor):
-        for deteccao in deteccoes:
-            x1, y1, x2, y2 = deteccao["box"]
-            caixa = [x1 + deslocamento, y1, x2 + deslocamento, y2]
-            desenho.rectangle(caixa, outline=cor, width=2)
-            texto = (
-                f"{CLASS_NAMES[deteccao['class_id']]} "
-                f"{deteccao['score']:.2f}"
-            )
-            medidas = desenho.textbbox((0, 0), texto, font=fonte)
-            altura_texto = medidas[3] - medidas[1]
-            largura_texto = medidas[2] - medidas[0]
-            desenho.rectangle(
-                [caixa[0], caixa[1] - altura_texto - 4,
-                 caixa[0] + largura_texto + 4, caixa[1]],
-                fill=cor,
-            )
-            desenho.text(
-                (caixa[0] + 2, caixa[1] - altura_texto - 2),
-                texto, fill="white", font=fonte,
-            )
+    for dets, offset, cor, titulo in [(det_yolo, 0, "red", "YOLOv8"), (det_faster, w, "blue", "Faster R-CNN")]:
+        for d in dets:
+            x1, y1, x2, y2 = d["box"]
+            box = [x1 + offset, y1, x2 + offset, y2]
+            draw.rectangle(box, outline=cor, width=2)
+            txt = f"{CLASS_NAMES[d['class_id']]} {d['score']:.2f}"
+            bb = draw.textbbox((0, 0), txt, font=font)
+            draw.rectangle([box[0], box[1] - (bb[3] - bb[1]) - 4, box[0] + (bb[2] - bb[0]) + 4, box[1]], fill=cor)
+            draw.text((box[0] + 2, box[1] - (bb[3] - bb[1]) - 2), txt, fill="white", font=font)
+        draw.text((offset + 10, 10), titulo, fill=cor, font=font)
 
-    desenhar_caixas(deteccoes_yolo, 0, "red")
-    desenhar_caixas(deteccoes_faster, largura, "blue")
-    desenho.text((10, 10), "YOLOv8", fill="red", font=fonte)
-    desenho.text((largura + 10, 10), "Faster R-CNN", fill="blue", font=fonte)
+    canvas.save(caminho_longo(pasta_saida / f"comparativo_{caminho.stem}.jpg"), quality=90)
 
-    destino = pasta_saida / f"comparativo_{caminho.stem}_{caminho.suffix[1:]}.jpg"
-    canvas.save(caminho_longo(destino), quality=90)
+
+def _plot_duplo(ax, rotulos, v1, v2, titulo, ylabel=None, rotular=False):
+    """Plota barras comparativas entre YOLOv8 e Faster R-CNN."""
+    pos, larg = list(range(len(rotulos))), 0.35
+    b1 = ax.bar([p - larg / 2 for p in pos], v1, larg, label="YOLOv8")
+    b2 = ax.bar([p + larg / 2 for p in pos], v2, larg, label="Faster R-CNN")
+    ax.set_xticks(pos, rotulos)
+    ax.set_ylim(0, 1)
+    ax.set_title(titulo)
+    if ylabel:
+        ax.set_ylabel(ylabel)
+    ax.grid(axis="y", alpha=0.25)
+    ax.legend()
+    if rotular:
+        ax.bar_label(b1, fmt="%.3f", padding=3)
+        ax.bar_label(b2, fmt="%.3f", padding=3)
 
 
 def criar_graficos(resultado, pasta_saida):
-    """Gera gráficos gerais, por classe e de velocidade."""
-    nomes_modelos = ["YOLOv8", "Faster R-CNN"]
-    metricas = resultado["metricas"]
-
+    """Gera gráficos de métricas gerais, por classe e velocidade."""
+    m, vel = resultado["metricas"], resultado["velocidade"]
     chaves = ["precision", "recall", "map50", "map50_95"]
     rotulos = ["Precision", "Recall", "mAP50", "mAP50-95"]
-    valores_yolo = [metricas["yolo"]["geral"][chave] for chave in chaves]
-    valores_faster = [metricas["faster"]["geral"][chave] for chave in chaves]
 
     fig, ax = plt.subplots(figsize=(10, 6))
-    posicoes = list(range(len(chaves)))
-    largura = 0.35
-    barras1 = ax.bar([p - largura / 2 for p in posicoes], valores_yolo, largura, label=nomes_modelos[0])
-    barras2 = ax.bar([p + largura / 2 for p in posicoes], valores_faster, largura, label=nomes_modelos[1])
-    ax.set_xticks(posicoes, rotulos)
-    ax.set_ylim(0, 1)
-    ax.set_ylabel("Pontuação")
-    ax.set_title("Comparação geral de métricas")
-    ax.grid(axis="y", alpha=0.25)
-    ax.legend()
-    ax.bar_label(barras1, fmt="%.3f", padding=3)
-    ax.bar_label(barras2, fmt="%.3f", padding=3)
+    _plot_duplo(ax, rotulos, [m["yolo"]["geral"][c] for c in chaves], [m["faster"]["geral"][c] for c in chaves],
+                "Comparação geral de métricas", "Pontuação", rotular=True)
     fig.tight_layout()
     fig.savefig(caminho_longo(pasta_saida / "comparacao_metricas.png"), dpi=160)
     plt.close(fig)
 
     classes = list(CLASS_NAMES.values())
     fig, eixos = plt.subplots(1, 2, figsize=(13, 5))
-    for ax, chave, titulo in [
-        (eixos[0], "map50", "mAP50 por classe"),
-        (eixos[1], "map50_95", "mAP50-95 por classe"),
-    ]:
-        yolo_valores = [
-            metricas["yolo"]["classes"][classe][chave] or 0.0 for classe in classes
-        ]
-        faster_valores = [
-            metricas["faster"]["classes"][classe][chave] or 0.0 for classe in classes
-        ]
-        posicoes = list(range(len(classes)))
-        ax.bar([p - largura / 2 for p in posicoes], yolo_valores, largura, label="YOLOv8")
-        ax.bar([p + largura / 2 for p in posicoes], faster_valores, largura, label="Faster R-CNN")
-        ax.set_xticks(posicoes, classes)
-        ax.set_ylim(0, 1)
-        ax.set_title(titulo)
-        ax.grid(axis="y", alpha=0.25)
-        ax.legend()
+    for ax, ch, tit in [(eixos[0], "map50", "mAP50 por classe"), (eixos[1], "map50_95", "mAP50-95 por classe")]:
+        _plot_duplo(ax, classes, [m["yolo"]["classes"][c][ch] or 0.0 for c in classes],
+                    [m["faster"]["classes"][c][ch] or 0.0 for c in classes], tit)
     fig.tight_layout()
     fig.savefig(caminho_longo(pasta_saida / "comparacao_classes.png"), dpi=160)
     plt.close(fig)
 
-    velocidade = resultado["velocidade"]
-    tempos = [
-        velocidade["yolo"]["tempo_medio_ms"],
-        velocidade["faster"]["tempo_medio_ms"],
-    ]
-    fps = [velocidade["yolo"]["fps"], velocidade["faster"]["fps"]]
-
     fig, eixos = plt.subplots(1, 2, figsize=(10, 5))
-    barras = eixos[0].bar(nomes_modelos, tempos)
-    eixos[0].set_title("Tempo médio por imagem")
-    eixos[0].set_ylabel("Milissegundos (ms)")
-    eixos[0].bar_label(barras, fmt="%.2f")
-    eixos[0].grid(axis="y", alpha=0.25)
-
-    barras = eixos[1].bar(nomes_modelos, fps)
-    eixos[1].set_title("Velocidade de inferência")
-    eixos[1].set_ylabel("Imagens por segundo (FPS)")
-    eixos[1].bar_label(barras, fmt="%.2f")
-    eixos[1].grid(axis="y", alpha=0.25)
+    for ax, chave, tit, ylab in [
+        (eixos[0], "tempo_medio_ms", "Tempo médio por imagem", "Milissegundos (ms)"),
+        (eixos[1], "fps", "Velocidade de inferência", "Imagens por segundo (FPS)"),
+    ]:
+        b = ax.bar(["YOLOv8", "Faster R-CNN"], [vel["yolo"][chave], vel["faster"][chave]])
+        ax.set_title(tit); ax.set_ylabel(ylab); ax.bar_label(b, fmt="%.2f"); ax.grid(axis="y", alpha=0.25)
     fig.tight_layout()
     fig.savefig(caminho_longo(pasta_saida / "comparacao_velocidade.png"), dpi=160)
     plt.close(fig)
 
 
 def salvar_metricas(resultado, pasta_saida):
-    """Salva os resultados em JSON e CSV."""
-    with open(caminho_longo(pasta_saida / "metricas.json"), "w", encoding="utf-8") as arquivo:
-        json.dump(resultado, arquivo, ensure_ascii=False, indent=4)
+    """Exporta métricas e velocidade para arquivos JSON e CSV."""
+    with open(caminho_longo(pasta_saida / "metricas.json"), "w", encoding="utf-8") as f:
+        json.dump(resultado, f, ensure_ascii=False, indent=4)
 
-    caminho_csv = pasta_saida / "metricas.csv"
-    with open(caminho_longo(caminho_csv), "w", newline="", encoding="utf-8-sig") as arquivo:
-        escritor = csv.writer(arquivo, delimiter=";")
-        escritor.writerow(["modelo", "classe", "precision", "recall", "mAP50", "mAP50-95", "instancias"])
-        for modelo in ["yolo", "faster"]:
-            geral = resultado["metricas"][modelo]["geral"]
-            escritor.writerow([
-                modelo.upper(), "Geral", geral["precision"], geral["recall"],
-                geral["map50"], geral["map50_95"], geral["instances"],
-            ])
-            for classe, dados in resultado["metricas"][modelo]["classes"].items():
-                escritor.writerow([
-                    modelo.upper(), classe, dados["precision"], dados["recall"],
-                    dados["map50"], dados["map50_95"], dados["instances"],
-                ])
-        escritor.writerow([])
-        escritor.writerow(["modelo", "tempo_medio_ms", "fps"])
-        for modelo in ["yolo", "faster"]:
-            velocidade = resultado["velocidade"][modelo]
-            escritor.writerow([modelo.upper(), velocidade["tempo_medio_ms"], velocidade["fps"]])
+    with open(caminho_longo(pasta_saida / "metricas.csv"), "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(["modelo", "classe", "precision", "recall", "mAP50", "mAP50-95", "instancias"])
+        for mod in ("yolo", "faster"):
+            g = resultado["metricas"][mod]["geral"]
+            w.writerow([mod.upper(), "Geral", g["precision"], g["recall"], g["map50"], g["map50_95"], g["instances"]])
+            for cls, d in resultado["metricas"][mod]["classes"].items():
+                w.writerow([mod.upper(), cls, d["precision"], d["recall"], d["map50"], d["map50_95"], d["instances"]])
+        w.writerow([])
+        w.writerow(["modelo", "tempo_medio_ms", "fps"])
+        for mod in ("yolo", "faster"):
+            v = resultado["velocidade"][mod]
+            w.writerow([mod.upper(), v["tempo_medio_ms"], v["fps"]])
 
 
 def criar_pasta_resultados():
-    """Cria uma pasta exclusiva para a execução atual."""
+    """Cria uma pasta exclusiva com data e hora para os resultados."""
     DIR_RESULTADOS.mkdir(parents=True, exist_ok=True)
     nome = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    pasta = DIR_RESULTADOS / nome
-    contador = 2
+    pasta, c = DIR_RESULTADOS / nome, 2
     while pasta.exists():
-        pasta = DIR_RESULTADOS / f"{nome}_{contador}"
-        contador += 1
+        pasta = DIR_RESULTADOS / f"{nome}_{c}"
+        c += 1
     pasta.mkdir(parents=True)
     return pasta
 
 
-def registrar_manifesto(pasta_saida, imagens_teste, pesos_yolo, pesos_faster, quantidade_validacao):
-    """Registra as informações da execução."""
-    informacoes = [
+def registrar_manifesto(pasta_saida, imagens_teste, pesos_yolo, pesos_faster, qtd_val):
+    """Registra as configurações e arquivos utilizados no manifest.txt."""
+    linhas = [
         "Comparação entre YOLOv8 e Faster R-CNN",
         f"Data e hora: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
         f"Imagens de teste para comparação visual: {len(imagens_teste)}",
-        f"Imagens de validação para métricas: {quantidade_validacao}",
+        f"Imagens de validação para métricas: {qtd_val}",
         f"Dispositivo: {DEVICE}",
         f"Confiança para Precision/Recall: {CONF_MIN}",
         f"Confiança mínima para cálculo de AP: {AP_CONF_THRESHOLD}",
@@ -586,21 +417,17 @@ def registrar_manifesto(pasta_saida, imagens_teste, pesos_yolo, pesos_faster, qu
         f"Faster R-CNN: {pesos_faster.parent.name}/{pesos_faster.name}",
         "",
         "Imagens de teste processadas:",
+        *(f"- {img.name}" for img in imagens_teste),
     ]
-    informacoes.extend(f"- {imagem.name}" for imagem in imagens_teste)
-    with open(caminho_longo(pasta_saida / "manifest.txt"), "w", encoding="utf-8") as arquivo:
-        arquivo.write("\n".join(informacoes) + "\n")
+    with open(caminho_longo(pasta_saida / "manifest.txt"), "w", encoding="utf-8") as f:
+        f.write("\n".join(linhas) + "\n")
 
 
 def main():
-    """Executa comparação visual e avaliação quantitativa."""
+    """Executa a comparação visual e a avaliação quantitativa completa."""
     if not DIR_IMAGENS.is_dir():
         raise FileNotFoundError(f"Diretório de imagens não encontrado: {DIR_IMAGENS}")
-
-    imagens_teste = sorted(
-        p for p in DIR_IMAGENS.iterdir()
-        if p.is_file() and p.suffix.lower() in EXTENSOES
-    )
+    imagens_teste = sorted(p for p in DIR_IMAGENS.iterdir() if p.is_file() and p.suffix.lower() in EXTENSOES)
     if not imagens_teste:
         print("Nenhuma imagem encontrada em imagens_teste.")
         return
@@ -611,42 +438,27 @@ def main():
     pasta_visuais.mkdir()
 
     print(f"\nComparação visual de {len(imagens_teste)} imagens...")
-    for indice, caminho in enumerate(imagens_teste, start=1):
-        print(f"Processando imagem {indice}/{len(imagens_teste)}: {caminho.name}")
-        with Image.open(caminho) as original:
-            imagem = original.convert("RGB")
-        deteccoes_yolo = detectar(imagem, yolo, True, CONF_MIN)
-        deteccoes_faster = detectar(imagem, faster, False, CONF_MIN)
-        desenhar_comparativo(caminho, deteccoes_yolo, deteccoes_faster, pasta_visuais)
+    for i, cam in enumerate(imagens_teste, 1):
+        print(f"Processando imagem {i}/{len(imagens_teste)}: {cam.name}")
+        with Image.open(cam) as orig:
+            img = orig.convert("RGB")
+        desenhar_comparativo(cam, detectar(img, yolo, True, CONF_MIN), detectar(img, faster, False, CONF_MIN), pasta_visuais)
 
     resultado = avaliar_modelos(yolo, faster)
     resultado["configuracao"] = {
-        "dispositivo": DEVICE,
-        "image_size": IMAGE_SIZE,
-        "confidence_threshold": CONF_MIN,
-        "ap_confidence_threshold": AP_CONF_THRESHOLD,
-        "iou_thresholds": IOU_THRESHOLDS,
+        "dispositivo": DEVICE, "image_size": IMAGE_SIZE, "confidence_threshold": CONF_MIN,
+        "ap_confidence_threshold": AP_CONF_THRESHOLD, "iou_thresholds": IOU_THRESHOLDS,
     }
-
     salvar_metricas(resultado, pasta_saida)
     criar_graficos(resultado, pasta_saida)
-    registrar_manifesto(
-        pasta_saida, imagens_teste, pesos_yolo, pesos_faster,
-        resultado["quantidade_imagens"],
-    )
+    registrar_manifesto(pasta_saida, imagens_teste, pesos_yolo, pesos_faster, resultado["quantidade_imagens"])
 
-    print("\nComparação concluída.")
-    print(f"Resultados salvos em: {pasta_saida}")
-    for modelo, nome in [("yolo", "YOLOv8"), ("faster", "Faster R-CNN")]:
-        geral = resultado["metricas"][modelo]["geral"]
-        velocidade = resultado["velocidade"][modelo]
-        print(
-            f"{nome}: Precision={geral['precision']:.4f}, "
-            f"Recall={geral['recall']:.4f}, mAP50={geral['map50']:.4f}, "
-            f"mAP50-95={geral['map50_95']:.4f}, "
-            f"Tempo={velocidade['tempo_medio_ms']:.2f} ms, "
-            f"FPS={velocidade['fps']:.2f}"
-        )
+    print(f"\nComparação concluída.\nResultados salvos em: {pasta_saida}")
+    for mod, nome in [("yolo", "YOLOv8"), ("faster", "Faster R-CNN")]:
+        g, v = resultado["metricas"][mod]["geral"], resultado["velocidade"][mod]
+        print(f"{nome}: Precision={g['precision']:.4f}, Recall={g['recall']:.4f}, "
+              f"mAP50={g['map50']:.4f}, mAP50-95={g['map50_95']:.4f}, "
+              f"Tempo={v['tempo_medio_ms']:.2f} ms, FPS={v['fps']:.2f}")
 
 
 if __name__ == "__main__":

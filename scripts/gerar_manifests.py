@@ -1,259 +1,113 @@
-"""
-Gera ou atualiza os manifestos dos treinamentos existentes.
-
-O manifesto principal fica na pasta do modelo.
-Os manifestos individuais ficam em avaliacoes/, um para cada treinamento.
-
-As informações já registradas pelo treinar.py são preservadas.
-Caminhos absolutos do dataset são substituídos apenas pelo nome do diretório.
-"""
+"""Reconstrói os manifestos principais a partir dos registros de avaliação."""
 
 import json
-import datetime
-import re
+import os
+from datetime import datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
-import os
 
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
 
+MODELS_DIR = Path(os.getenv("MODELS_DIR", "./modelos"))
+if not MODELS_DIR.is_absolute():
+    MODELS_DIR = ROOT / MODELS_DIR
 
-def caminho_env(nome, padrao):
-    """Resolve caminhos relativos à raiz do projeto."""
-    caminho = Path(os.getenv(nome, padrao))
-    return caminho if caminho.is_absolute() else ROOT / caminho
-
-
-DIR_MODELS = caminho_env("MODELS_DIR", "./modelos")
-
-
-def data_atual():
-    """Retorna a data e hora atual no formato ISO."""
-    return datetime.datetime.now().astimezone().isoformat(
-        timespec="seconds"
-    )
-
-
-def normalizar_dataset(valor):
-    """Retorna somente o nome do diretório do dataset."""
-
-    if not valor:
-        return None
-
-    # Funciona tanto com caminhos do Windows quanto caminhos relativos.
-    return Path(
-        str(valor).replace("\\", "/").rstrip("/")
-    ).name
-
-
-def salvar_json(caminho, dados):
-    """Salva um arquivo JSON formatado."""
-    caminho.parent.mkdir(parents=True, exist_ok=True)
-
-    with open(caminho, "w", encoding="utf-8") as arquivo:
-        json.dump(
-            dados,
-            arquivo,
-            ensure_ascii=False,
-            indent=4
-        )
+MODELOS = {
+    "yolo": "yolo_model.pt",
+    "faster": "faster_model.pth",
+}
 
 
 def carregar_json(caminho):
-    """Carrega um JSON existente ou retorna um dicionário vazio."""
-    if not caminho.is_file():
-        return {}
-
+    """Lê um manifesto ou retorna um dicionário vazio."""
     try:
-        with open(caminho, "r", encoding="utf-8") as arquivo:
+        with caminho.open(encoding="utf-8") as arquivo:
             dados = json.load(arquivo)
-
         return dados if isinstance(dados, dict) else {}
-
-    except (json.JSONDecodeError, OSError):
-        print(f"Não foi possível ler: {caminho}")
+    except (OSError, json.JSONDecodeError):
         return {}
 
 
-def obter_checkpoint(pasta, nome_checkpoint):
-    """Obtém informações do checkpoint do treinamento."""
-
-    checkpoint = pasta / nome_checkpoint
-
-    if not checkpoint.is_file():
-        return None
-
-    tamanho = checkpoint.stat().st_size / (1024 * 1024)
-
-    return {
-        "arquivo": f"../{pasta.name}/{nome_checkpoint}",
-        "tamanho_mb": round(tamanho, 2)
-    }
+def salvar_json(caminho, dados):
+    """Salva um dicionário em arquivo JSON formatado."""
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    with caminho.open("w", encoding="utf-8") as arquivo:
+        json.dump(dados, arquivo, ensure_ascii=False, indent=4)
 
 
-def listar_manifestos_avaliacao(pasta_modelo, pasta_treinamento):
-    """Lista os registros de avaliação sem modificar seus conteúdos."""
-
-    pasta_avaliacoes = pasta_modelo / "avaliacoes"
-
-    if not pasta_avaliacoes.is_dir():
+def listar_avaliacoes(pasta_modelo, nome_treinamento):
+    """Retorna os manifestos individuais em ordem de etapa."""
+    pasta = pasta_modelo / "avaliacoes"
+    if not pasta.is_dir():
         return []
 
-    padrao = re.compile(
-        rf"^{re.escape(pasta_treinamento.name)}(?:_e(\d+))?\.json$"
-    )
-
     arquivos = []
+    prefixo = f"{nome_treinamento}_e"
 
-    for arquivo in pasta_avaliacoes.glob("*.json"):
-        correspondencia = padrao.match(arquivo.name)
-
-        if correspondencia:
-            etapa = int(correspondencia.group(1) or 1)
-            arquivos.append((etapa, arquivo))
+    for arquivo in pasta.glob(f"{nome_treinamento}*.json"):
+        nome = arquivo.stem
+        if nome == nome_treinamento:
+            arquivos.append((1, arquivo))
+        elif nome.startswith(prefixo) and nome[len(prefixo):].isdigit():
+            arquivos.append((int(nome[len(prefixo):]), arquivo))
 
     return sorted(arquivos, key=lambda item: item[0])
 
 
-def atualizar_manifesto_treinamento(
-    modelo,
-    pasta_modelo,
-    pasta_treinamento,
-    nome_checkpoint
-):
-    """Verifica se há avaliações existentes para o treinamento."""
-
-    checkpoint = obter_checkpoint(
-        pasta_treinamento,
-        nome_checkpoint
-    )
-
-    if checkpoint is None:
-        return False
-
-    avaliacoes = listar_manifestos_avaliacao(
-        pasta_modelo,
-        pasta_treinamento
-    )
-
-    if not avaliacoes:
-        print(
-            f"Nenhuma avaliação existente para "
-            f"{pasta_treinamento.name}; nada será criado."
-        )
-        return False
-
-    # Não regrava os JSONs individuais: são registros históricos.
-    return True
-
-
-def atualizar_manifesto_principal(
-    modelo,
-    pasta_modelo,
-    treinamentos
-):
-    """Atualiza o manifesto principal com o treinamento mais recente."""
-
-    if not treinamentos:
-        print(f"Nenhum treinamento válido encontrado para {modelo}.")
-        return
-
-    pasta_treinamento = treinamentos[-1]
-
-    avaliacoes = listar_manifestos_avaliacao(
-        pasta_modelo,
-        pasta_treinamento
-    )
-
-    if not avaliacoes:
-        print(
-            f"Nenhuma avaliação disponível para o treinamento "
-            f"mais recente de {modelo}."
-        )
-        return
-
-    etapa, manifesto_individual = avaliacoes[-1]
-    dados_individuais = carregar_json(manifesto_individual)
-
-    if not dados_individuais:
-        print(f"A avaliação está vazia ou inválida: {manifesto_individual}")
-        return
-
-    experimento = dados_individuais.get("experimento", {})
-    treinamento = dados_individuais.get("treinamento", {})
-    checkpoints = dados_individuais.get("checkpoints", [])
-
-    manifesto = pasta_modelo / "manifest.json"
-
-    dados = {
-        "modelo": modelo.upper(),
-        "status": experimento.get("status", "Não informado"),
-        "atualizado_em": data_atual(),
-        "ultimo_treinamento": pasta_treinamento.name,
-        "epocas_concluidas": treinamento.get("epocas_concluidas"),
-        "epocas_meta": treinamento.get("epocas"),
-        "continuacao": treinamento.get("continuacao"),
-        "checkpoint": checkpoints[0] if checkpoints else None,
-        "ultima_avaliacao": f"avaliacoes/{manifesto_individual.name}",
-        "avaliacoes": "avaliacoes/"
-    }
-
-    salvar_json(manifesto, dados)
-
-    print(f"Manifesto principal atualizado: {manifesto}")
-
-
-def gerar_manifestos(modelo, nome_checkpoint):
-    """Atualiza os manifestos de todos os treinamentos encontrados."""
-
-    pasta_modelo = DIR_MODELS / modelo
-
+def atualizar_manifesto(modelo, nome_checkpoint):
+    """Atualiza o manifest.json principal com base na última avaliação."""
+    pasta_modelo = MODELS_DIR / modelo
     if not pasta_modelo.is_dir():
-        print(f"Nenhuma pasta encontrada para {modelo}.")
+        print(f"Pasta não encontrada: {pasta_modelo}")
         return
 
     treinamentos = sorted(
-        [
-            pasta
-            for pasta in pasta_modelo.iterdir()
-            if pasta.is_dir()
-            and pasta.name != "avaliacoes"
-            and (pasta / nome_checkpoint).is_file()
-        ],
-        key=lambda pasta: pasta.name
+        pasta for pasta in pasta_modelo.iterdir()
+        if pasta.is_dir()
+        and (pasta / nome_checkpoint).is_file()
+        and listar_avaliacoes(pasta_modelo, pasta.name)
     )
 
     if not treinamentos:
-        print(f"Nenhum treinamento encontrado para {modelo}.")
+        print(f"Nenhum treinamento com manifesto encontrado para {modelo}.")
         return
 
-    treinamentos_validos = []
+    treinamento = treinamentos[-1]
+    avaliacoes = listar_avaliacoes(pasta_modelo, treinamento.name)
+    manifesto_individual = avaliacoes[-1][1]
+    dados = carregar_json(manifesto_individual)
 
-    for pasta in treinamentos:
+    if not dados:
+        print(f"Manifesto inválido ou vazio: {manifesto_individual}")
+        return
 
-        atualizado = atualizar_manifesto_treinamento(
-            modelo,
-            pasta_modelo,
-            pasta,
-            nome_checkpoint
-        )
+    experimento = dados.get("experimento", {})
+    configuracao = dados.get("treinamento", {})
+    checkpoints = dados.get("checkpoints", [])
 
-        if atualizado:
-            treinamentos_validos.append(pasta)
+    salvar_json(pasta_modelo / "manifest.json", {
+        "modelo": modelo.upper(),
+        "status": experimento.get("status", "Não informado"),
+        "atualizado_em": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "ultimo_treinamento": treinamento.name,
+        "epocas_concluidas": configuracao.get("epocas_concluidas"),
+        "epocas_meta": configuracao.get("epocas"),
+        "continuacao": configuracao.get("continuacao"),
+        "checkpoint": checkpoints[0] if checkpoints else None,
+        "ultima_avaliacao": f"avaliacoes/{manifesto_individual.name}",
+        "avaliacoes": "avaliacoes/",
+    })
 
-    atualizar_manifesto_principal(
-        modelo,
-        pasta_modelo,
-        treinamentos_validos
-    )
+    print(f"Manifesto atualizado: {pasta_modelo / 'manifest.json'}")
 
 
 def main():
-    gerar_manifestos("yolo", "yolo_model.pt")
-    gerar_manifestos("faster", "faster_model.pth")
+    """Executa a atualização dos manifestos de todos os modelos."""
+    for modelo, checkpoint in MODELOS.items():
+        atualizar_manifesto(modelo, checkpoint)
 
 
 if __name__ == "__main__":

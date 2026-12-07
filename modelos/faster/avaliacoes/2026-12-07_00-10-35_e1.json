@@ -14,7 +14,7 @@
         "tamanho_imagem": 640,
         "dispositivo": "cuda",
         "workers": 4,
-        "dataset": "C:\\Users\\JP\\Downloads\\teste_modelos_rdd\\dataset_rdd",
+        "dataset": "dataset_rdd",
         "continuacao": false,
         "limite_imagens": 6000
     },
