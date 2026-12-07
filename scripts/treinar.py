@@ -21,6 +21,7 @@ import torch
 import yaml
 from dotenv import load_dotenv
 from PIL import Image
+from torch.utils.data import Dataset
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -178,7 +179,7 @@ def salvar_json(caminho, dados):
 
 def carregar_json(caminho):
     """Carrega um JSON ou retorna um dicionário vazio."""
-    if not caminho.is_file():
+    if caminho is None or not caminho.is_file():
         return {}
 
     try:
@@ -936,25 +937,10 @@ def collate_fn(batch):
     return tuple(zip(*batch))
 
 
-def treinar_faster():
-    """Treina o Faster R-CNN utilizando os pesos anteriores."""
+class RDDDataset(Dataset):
+    """Dataset RDD2022 com anotações no formato YOLO."""
 
-    from torch.utils.data import Dataset, DataLoader
-    import torchvision.transforms.functional as TF
-
-    from torchvision.models.detection import (
-        fasterrcnn_resnet50_fpn
-    )
-
-    from torchvision.models.detection import (
-        FasterRCNN_ResNet50_FPN_Weights
-    )
-
-    from torchvision.models.detection.faster_rcnn import (
-        FastRCNNPredictor
-    )
-
-    extensoes = {
+    EXTENSOES = {
         ".jpg",
         ".jpeg",
         ".png",
@@ -962,125 +948,106 @@ def treinar_faster():
         ".webp"
     }
 
-    class RDDDataset(Dataset):
+    def __init__(self, limite):
+        pasta_imagens = DIR_DATASET / "train" / "images"
+        pasta_labels = DIR_DATASET / "train" / "labels"
 
-        def __init__(self, limite):
+        imagens = [
+            p for p in pasta_imagens.iterdir()
+            if p.suffix.lower() in self.EXTENSOES
+            and (pasta_labels / f"{p.stem}.txt").is_file()
+        ]
 
-            pasta_imagens = (
-                DIR_DATASET / "train" / "images"
+        imagens = sorted(imagens)
+        random.seed(42)
+
+        if limite > 0:
+            self.imagens = random.sample(
+                imagens,
+                min(limite, len(imagens))
+            )
+        else:
+            self.imagens = imagens
+
+        self.pasta_labels = pasta_labels
+
+        if not self.imagens:
+            raise ValueError(
+                "Nenhuma imagem com anotação foi encontrada."
             )
 
-            pasta_labels = (
-                DIR_DATASET / "train" / "labels"
-            )
+    def __len__(self):
+        return len(self.imagens)
 
-            imagens = [
-                p for p in pasta_imagens.iterdir()
-                if p.suffix.lower() in extensoes
-                and (
-                    pasta_labels / f"{p.stem}.txt"
-                ).is_file()
-            ]
+    def __getitem__(self, indice):
+        import torchvision.transforms.functional as TF
 
-            imagens = sorted(imagens)
-            random.seed(42)
+        caminho = self.imagens[indice]
 
-            if limite > 0:
-                self.imagens = random.sample(
-                    imagens,
-                    min(limite, len(imagens))
-                )
-            else:
-                self.imagens = imagens
+        with Image.open(caminho) as imagem:
+            imagem = imagem.convert("RGB")
+            largura, altura = imagem.size
+            tensor = TF.to_tensor(imagem)
 
-            self.pasta_labels = pasta_labels
+        caixas = []
+        classes = []
 
-            if not self.imagens:
-                raise ValueError(
-                    "Nenhuma imagem com anotação foi encontrada."
-                )
+        arquivo_label = self.pasta_labels / f"{caminho.stem}.txt"
 
-        def __len__(self):
-            return len(self.imagens)
+        for linha in arquivo_label.read_text(
+            encoding="utf-8"
+        ).splitlines():
+            partes = linha.split()
 
-        def __getitem__(self, indice):
+            if len(partes) < 5:
+                continue
 
-            caminho = self.imagens[indice]
+            (
+                classe,
+                cx,
+                cy,
+                largura_box,
+                altura_box
+            ) = map(float, partes[:5])
 
-            with Image.open(caminho) as imagem:
+            x1 = (cx - largura_box / 2) * largura
+            y1 = (cy - altura_box / 2) * altura
+            x2 = (cx + largura_box / 2) * largura
+            y2 = (cy + altura_box / 2) * altura
 
-                imagem = imagem.convert("RGB")
+            if x2 > x1 + 1 and y2 > y1 + 1:
+                caixas.append([x1, y1, x2, y2])
+                classes.append(int(classe) + 1)
 
-                largura, altura = imagem.size
+        alvo = {
+            "boxes": torch.tensor(
+                caixas,
+                dtype=torch.float32
+            ).reshape(-1, 4),
+            "labels": torch.tensor(
+                classes,
+                dtype=torch.int64
+            ),
+        }
 
-                tensor = TF.to_tensor(imagem)
+        return tensor, alvo
 
-            caixas = []
-            classes = []
 
-            arquivo_label = (
-                self.pasta_labels / f"{caminho.stem}.txt"
-            )
+def treinar_faster():
+    """Treina o Faster R-CNN utilizando os pesos anteriores."""
 
-            for linha in arquivo_label.read_text(
-                encoding="utf-8"
-            ).splitlines():
+    from tqdm import tqdm
 
-                partes = linha.split()
-
-                if len(partes) < 5:
-                    continue
-
-                (
-                    classe,
-                    cx,
-                    cy,
-                    largura_box,
-                    altura_box
-                ) = map(float, partes[:5])
-
-                x1 = (
-                    cx - largura_box / 2
-                ) * largura
-
-                y1 = (
-                    cy - altura_box / 2
-                ) * altura
-
-                x2 = (
-                    cx + largura_box / 2
-                ) * largura
-
-                y2 = (
-                    cy + altura_box / 2
-                ) * altura
-
-                if x2 > x1 + 1 and y2 > y1 + 1:
-
-                    caixas.append([
-                        x1,
-                        y1,
-                        x2,
-                        y2
-                    ])
-
-                    classes.append(
-                        int(classe) + 1
-                    )
-
-            alvo = {
-                "boxes": torch.tensor(
-                    caixas,
-                    dtype=torch.float32
-                ).reshape(-1, 4),
-
-                "labels": torch.tensor(
-                    classes,
-                    dtype=torch.int64
-                ),
-            }
-
-            return tensor, alvo
+    from torch.utils.data import DataLoader
+    from torchvision.models.detection import (
+        fasterrcnn_resnet50_fpn
+    )
+    from torchvision.models.detection import (
+        FasterRCNN_ResNet50_FPN_Weights
+    )
+    from torchvision.models.detection.faster_rcnn import (
+        FastRCNNPredictor
+    )
 
     pasta = criar_pasta_treinamento(
         "faster",
@@ -1213,12 +1180,26 @@ def treinar_faster():
 
     dataset = RDDDataset(args.limit)
 
+    print(
+        f"Imagens selecionadas para treinamento: "
+        f"{len(dataset)} de "
+        f"{sum(1 for p in (DIR_DATASET / 'train' / 'images').iterdir() if p.suffix.lower() in RDDDataset.EXTENSOES)}.",
+        flush=True
+    )
+
     loader = DataLoader(
         dataset,
         batch_size=args.batch,
         shuffle=True,
         num_workers=args.workers,
         collate_fn=collate_fn,
+        pin_memory=(device.type == "cuda"),
+    )
+
+    print(
+        f"Batches por época: {len(loader)} | "
+        f"Batch size: {args.batch} | Workers: {args.workers}",
+        flush=True
     )
 
     atualizar_manifesto_avaliacao(
@@ -1249,8 +1230,15 @@ def treinar_faster():
 
         perda_total = 0
 
-        for passo, (imagens, alvos) in enumerate(
+        barra = tqdm(
             loader,
+            desc=f"Época {epocas_concluidas + epoca}/{args.epochs}",
+            unit="batch",
+            dynamic_ncols=True
+        )
+
+        for passo, (imagens, alvos) in enumerate(
+            barra,
             start=1
         ):
 
@@ -1285,7 +1273,13 @@ def treinar_faster():
             scaler.step(otimizador)
             scaler.update()
 
-            perda_total += perdas.item()
+            valor_perda = perdas.item()
+            perda_total += valor_perda
+
+            barra.set_postfix(
+                loss=f"{valor_perda:.4f}",
+                media=f"{perda_total / passo:.4f}"
+            )
 
         # Salva os pesos ao final de cada época.
         torch.save(
@@ -1325,7 +1319,8 @@ def treinar_faster():
 
         print(
             f"Época {epocas_concluidas}/{args.epochs} - "
-            f"Loss: {media:.4f} - Checkpoint salvo."
+            f"Loss: {media:.4f} - Checkpoint salvo.",
+            flush=True
         )
 
     atualizar_manifesto_avaliacao(
