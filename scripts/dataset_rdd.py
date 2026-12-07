@@ -2,10 +2,12 @@
 
 import math
 import random
+from pathlib import Path
 
 import torch
 from PIL import Image
 from torch.utils.data import Dataset
+from torchvision.transforms import functional as TF
 
 
 class RDDDataset(Dataset):
@@ -14,39 +16,40 @@ class RDDDataset(Dataset):
     def __init__(self, limite, dir_dataset):
         pasta_imagens = dir_dataset / "train" / "images"
         self.pasta_labels = dir_dataset / "train" / "labels"
-        imagens = [
-            p for p in pasta_imagens.iterdir()
-            if p.suffix.lower() in self.EXTENSOES
-            and (self.pasta_labels / f"{p.stem}.txt").is_file()
-        ]
-        imagens.sort()
-        random.seed(42)
-        self.imagens = (
-            random.sample(imagens, min(limite, len(imagens)))
-            if limite > 0 else imagens
+
+        imagens = sorted(
+            caminho for caminho in pasta_imagens.iterdir()
+            if caminho.suffix.lower() in self.EXTENSOES
+            and (self.pasta_labels / f"{caminho.stem}.txt").is_file()
         )
-        if not self.imagens:
+
+        if limite > 0:
+            imagens = random.Random(42).sample(imagens, min(limite, len(imagens)))
+
+        if not imagens:
             raise ValueError("Nenhuma imagem com anotação foi encontrada.")
+
+        self.imagens = imagens
 
     def __len__(self):
         return len(self.imagens)
 
     def __getitem__(self, indice):
-        import torchvision.transforms.functional as TF
-
         caminho = self.imagens[indice]
-        with Image.open(caminho) as imagem:
-            imagem = imagem.convert("RGB")
+        arquivo_label = self.pasta_labels / f"{caminho.stem}.txt"
+
+        with Image.open(caminho) as original:
+            imagem = original.convert("RGB")
             largura, altura = imagem.size
             tensor = TF.to_tensor(imagem)
 
         caixas, classes = [], []
-        arquivo_label = self.pasta_labels / f"{caminho.stem}.txt"
 
         for linha in arquivo_label.read_text(encoding="utf-8").splitlines():
             partes = linha.split()
             if len(partes) < 5:
                 continue
+
             try:
                 classe, cx, cy, largura_box, altura_box = map(float, partes[:5])
             except ValueError:
@@ -69,11 +72,10 @@ class RDDDataset(Dataset):
                 caixas.append([x1, y1, x2, y2])
                 classes.append(int(classe) + 1)
 
-        alvo = {
+        return tensor, {
             "boxes": torch.tensor(caixas, dtype=torch.float32).reshape(-1, 4),
             "labels": torch.tensor(classes, dtype=torch.int64),
         }
-        return tensor, alvo
 
 
 def collate_fn(batch):
