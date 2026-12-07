@@ -130,6 +130,7 @@ def detectar(imagem, modelo, eh_yolo, confianca=CONF_MIN):
             imagem,
             imgsz=IMAGE_SIZE,
             conf=confianca,
+            max_det=100,
             device=DEVICE,
             verbose=False,
         )
