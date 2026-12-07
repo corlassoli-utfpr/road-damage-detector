@@ -1,4 +1,3 @@
-
 {
     "experimento": {
         "modelo": "YOLO",
@@ -11,14 +10,14 @@
         "tamanho_imagem": 640,
         "dispositivo": "cuda",
         "workers": 2,
-        "dataset": "teste_modelos_rdd\\dataset_rdd"
+        "dataset": "dataset_rdd"
     },
     "avaliacao": {
         "tipo": "Validação",
         "precision": 0.527,
         "recall": 0.445,
-        "map50": 0.450,
-        "map50_95": 0.220,
+        "map50": 0.45,
+        "map50_95": 0.22,
         "imagens": 5758,
         "instancias": 8177
     },
