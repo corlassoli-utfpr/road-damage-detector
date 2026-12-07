@@ -70,7 +70,8 @@ parser.add_argument(
     "limit",
     nargs="?",
     type=int,
-    default=3000
+    default=int(os.getenv("FASTER_IMAGE_LIMIT", 0)),
+    help="Limite de imagens do Faster R-CNN (0 = utilizar todas)"
 )
 
 parser.add_argument(
@@ -117,8 +118,8 @@ if args.epochs < 1:
 if args.batch < 1:
     parser.error("O batch size deve ser maior que zero.")
 
-if args.limit < 1:
-    parser.error("O limite de imagens deve ser maior que zero.")
+if args.limit < 0:
+    parser.error("O limite de imagens não pode ser negativo.")
 
 if not 0 < args.gpu_frac <= 1:
     parser.error("GPU_MEMORY_LIMIT deve estar entre 0 e 1.")
@@ -262,12 +263,58 @@ def criar_pasta_treinamento(modelo, checkpoint_nome):
     return pasta
 
 
-def caminho_avaliacao(modelo, pasta):
-    """Retorna o caminho do manifesto individual."""
+def listar_avaliacoes(modelo, pasta):
+    """Lista as avaliações existentes para uma pasta de treinamento."""
 
     pasta_avaliacoes = DIR_MODELS / modelo / "avaliacoes"
 
-    return pasta_avaliacoes / f"{pasta.name}.json"
+    if not pasta_avaliacoes.is_dir():
+        return []
+
+    avaliacoes = []
+
+    for arquivo in pasta_avaliacoes.glob(f"{pasta.name}*.json"):
+        nome = arquivo.name
+
+        if nome == f"{pasta.name}.json":
+            avaliacoes.append((1, arquivo))
+            continue
+
+        prefixo = f"{pasta.name}_e"
+
+        if nome.startswith(prefixo) and nome.endswith(".json"):
+            sufixo = nome[len(prefixo):-5]
+
+            if sufixo.isdigit():
+                avaliacoes.append((int(sufixo), arquivo))
+
+    return sorted(avaliacoes, key=lambda item: item[0])
+
+
+def ultima_avaliacao(modelo, pasta):
+    """Retorna a avaliação mais recente, sem alterar o histórico."""
+
+    avaliacoes = listar_avaliacoes(modelo, pasta)
+
+    if not avaliacoes:
+        return None
+
+    return avaliacoes[-1][1]
+
+
+def caminho_avaliacao(modelo, pasta):
+    """Gera o caminho da próxima avaliação, sem sobrescrever as anteriores."""
+
+    pasta_avaliacoes = DIR_MODELS / modelo / "avaliacoes"
+    avaliacoes = listar_avaliacoes(modelo, pasta)
+
+    proxima_etapa = (
+        avaliacoes[-1][0] + 1
+        if avaliacoes
+        else 1
+    )
+
+    return pasta_avaliacoes / f"{pasta.name}_e{proxima_etapa}.json"
 
 
 def atualizar_manifesto_principal(
@@ -328,7 +375,15 @@ def atualizar_manifesto_avaliacao(
 ):
     """Cria ou atualiza o manifesto individual."""
 
-    caminho = caminho_avaliacao(modelo, pasta)
+    caminho = (
+        contexto_treinamento.get("arquivo_avaliacao")
+        if contexto_treinamento is not None
+        else None
+    )
+
+    if caminho is None:
+        caminho = caminho_avaliacao(modelo, pasta)
+
     dados = carregar_json(caminho)
 
     dados["experimento"] = {
@@ -392,7 +447,8 @@ def definir_contexto(
     epocas_anteriores,
     epocas_etapa,
     epocas_meta,
-    continuacao
+    continuacao,
+    arquivo_avaliacao
 ):
     """Registra os dados necessários para tratar interrupções."""
 
@@ -406,7 +462,8 @@ def definir_contexto(
         "epocas_anteriores": epocas_anteriores,
         "epocas_etapa": epocas_etapa,
         "epocas_meta": epocas_meta,
-        "continuacao": continuacao
+        "continuacao": continuacao,
+        "arquivo_avaliacao": arquivo_avaliacao
     }
 
 
@@ -569,9 +626,9 @@ def treinar_yolo(data_yaml):
 
     checkpoint = pasta / "yolo_model.pt"
 
-    arquivo_avaliacao = caminho_avaliacao("yolo", pasta)
+    arquivo_anterior = ultima_avaliacao("yolo", pasta)
 
-    dados_avaliacao = carregar_json(arquivo_avaliacao)
+    dados_avaliacao = carregar_json(arquivo_anterior)
 
     dados_treinamento = dados_avaliacao.get(
         "treinamento",
@@ -716,6 +773,8 @@ def treinar_yolo(data_yaml):
 
         print("Iniciando novo treinamento com YOLOv8s.")
 
+    arquivo_avaliacao = caminho_avaliacao("yolo", pasta)
+
     definir_contexto(
         modelo="yolo",
         pasta=pasta,
@@ -724,7 +783,8 @@ def treinar_yolo(data_yaml):
         epocas_anteriores=epocas_anteriores,
         epocas_etapa=epocas_treinamento,
         epocas_meta=epocas_meta,
-        continuacao=continuacao
+        continuacao=continuacao,
+        arquivo_avaliacao=arquivo_avaliacao
     )
 
     atualizar_manifesto_avaliacao(
@@ -922,12 +982,16 @@ def treinar_faster():
                 ).is_file()
             ]
 
+            imagens = sorted(imagens)
             random.seed(42)
 
-            self.imagens = random.sample(
-                imagens,
-                min(limite, len(imagens))
-            )
+            if limite > 0:
+                self.imagens = random.sample(
+                    imagens,
+                    min(limite, len(imagens))
+                )
+            else:
+                self.imagens = imagens
 
             self.pasta_labels = pasta_labels
 
@@ -1025,13 +1089,13 @@ def treinar_faster():
 
     checkpoint = pasta / "faster_model.pth"
 
-    arquivo_avaliacao = caminho_avaliacao(
+    arquivo_anterior = ultima_avaliacao(
         "faster",
         pasta
     )
 
     dados_avaliacao = carregar_json(
-        arquivo_avaliacao
+        arquivo_anterior
     )
 
     dados_treinamento = dados_avaliacao.get(
@@ -1123,6 +1187,8 @@ def treinar_faster():
 
     modelo.to(device)
 
+    arquivo_avaliacao = caminho_avaliacao("faster", pasta)
+
     definir_contexto(
         modelo="faster",
         pasta=pasta,
@@ -1131,7 +1197,8 @@ def treinar_faster():
         epocas_anteriores=epocas_anteriores,
         epocas_etapa=epocas_treinamento,
         epocas_meta=args.epochs,
-        continuacao=continuacao
+        continuacao=continuacao,
+        arquivo_avaliacao=arquivo_avaliacao
     )
 
     otimizador = torch.optim.AdamW(
