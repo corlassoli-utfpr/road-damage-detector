@@ -10,6 +10,7 @@ Caminhos absolutos do dataset são substituídos apenas pelo nome do diretório.
 
 import json
 import datetime
+import re
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -93,14 +94,28 @@ def obter_checkpoint(pasta, nome_checkpoint):
     }
 
 
-def caminho_manifesto_avaliacao(pasta_modelo, pasta_treinamento):
-    """Retorna o caminho do manifesto individual."""
+def listar_manifestos_avaliacao(pasta_modelo, pasta_treinamento):
+    """Lista os registros de avaliação sem modificar seus conteúdos."""
 
-    return (
-        pasta_modelo
-        / "avaliacoes"
-        / f"{pasta_treinamento.name}.json"
+    pasta_avaliacoes = pasta_modelo / "avaliacoes"
+
+    if not pasta_avaliacoes.is_dir():
+        return []
+
+    padrao = re.compile(
+        rf"^{re.escape(pasta_treinamento.name)}(?:_e(\d+))?\.json$"
     )
+
+    arquivos = []
+
+    for arquivo in pasta_avaliacoes.glob("*.json"):
+        correspondencia = padrao.match(arquivo.name)
+
+        if correspondencia:
+            etapa = int(correspondencia.group(1) or 1)
+            arquivos.append((etapa, arquivo))
+
+    return sorted(arquivos, key=lambda item: item[0])
 
 
 def atualizar_manifesto_treinamento(
@@ -109,7 +124,7 @@ def atualizar_manifesto_treinamento(
     pasta_treinamento,
     nome_checkpoint
 ):
-    """Atualiza o manifesto individual sem perder dados existentes."""
+    """Verifica se há avaliações existentes para o treinamento."""
 
     checkpoint = obter_checkpoint(
         pasta_treinamento,
@@ -119,76 +134,19 @@ def atualizar_manifesto_treinamento(
     if checkpoint is None:
         return False
 
-    manifesto = caminho_manifesto_avaliacao(
+    avaliacoes = listar_manifestos_avaliacao(
         pasta_modelo,
         pasta_treinamento
     )
 
-    dados = carregar_json(manifesto)
-
-    # Preserva as informações existentes.
-    experimento = dados.get("experimento", {})
-    treinamento = dados.get("treinamento", {})
-    avaliacao = dados.get("avaliacao", {})
-
-    # Preenche apenas informações básicas que estiverem ausentes.
-    experimento.setdefault("modelo", modelo.upper())
-    experimento.setdefault("treinamento", pasta_treinamento.name)
-    experimento.setdefault("status", "Não informado")
-    experimento["atualizado_em"] = data_atual()
-
-    treinamento.setdefault("dataset", None)
-    treinamento.setdefault("epocas", None)
-    treinamento.setdefault("epocas_concluidas", None)
-    treinamento.setdefault("batch_size", None)
-    treinamento.setdefault("tamanho_imagem", None)
-    treinamento.setdefault("dispositivo", None)
-    treinamento.setdefault("workers", None)
-
-    # Remove caminhos absolutos do dataset.
-    treinamento["dataset"] = normalizar_dataset(
-        treinamento.get("dataset")
-    )
-
-    avaliacao.setdefault("status", "Pendente")
-
-    dados["experimento"] = experimento
-    dados["treinamento"] = treinamento
-    dados["avaliacao"] = avaliacao
-    dados["checkpoints"] = [checkpoint]
-
-    salvar_json(manifesto, dados)
-
-    print(f"Manifesto individual atualizado: {manifesto}")
-
-    # Atualiza também o manifesto histórico dentro da pasta do treinamento,
-    # caso ele já exista. Não cria um arquivo novo desnecessariamente.
-    manifesto_treinamento = pasta_treinamento / "manifest.json"
-
-    if manifesto_treinamento.is_file():
-        dados_historicos = carregar_json(manifesto_treinamento)
-
-        treinamento_historico = dados_historicos.get(
-            "treinamento", {}
+    if not avaliacoes:
+        print(
+            f"Nenhuma avaliação existente para "
+            f"{pasta_treinamento.name}; nada será criado."
         )
+        return False
 
-        if "dataset" in treinamento_historico:
-            treinamento_historico["dataset"] = normalizar_dataset(
-                treinamento_historico["dataset"]
-            )
-
-            dados_historicos["treinamento"] = treinamento_historico
-
-            salvar_json(
-                manifesto_treinamento,
-                dados_historicos
-            )
-
-            print(
-                f"Manifesto histórico atualizado: "
-                f"{manifesto_treinamento}"
-            )
-
+    # Não regrava os JSONs individuais: são registros históricos.
     return True
 
 
@@ -205,12 +163,24 @@ def atualizar_manifesto_principal(
 
     pasta_treinamento = treinamentos[-1]
 
-    manifesto_individual = caminho_manifesto_avaliacao(
+    avaliacoes = listar_manifestos_avaliacao(
         pasta_modelo,
         pasta_treinamento
     )
 
+    if not avaliacoes:
+        print(
+            f"Nenhuma avaliação disponível para o treinamento "
+            f"mais recente de {modelo}."
+        )
+        return
+
+    etapa, manifesto_individual = avaliacoes[-1]
     dados_individuais = carregar_json(manifesto_individual)
+
+    if not dados_individuais:
+        print(f"A avaliação está vazia ou inválida: {manifesto_individual}")
+        return
 
     experimento = dados_individuais.get("experimento", {})
     treinamento = dados_individuais.get("treinamento", {})
@@ -227,6 +197,7 @@ def atualizar_manifesto_principal(
         "epocas_meta": treinamento.get("epocas"),
         "continuacao": treinamento.get("continuacao"),
         "checkpoint": checkpoints[0] if checkpoints else None,
+        "ultima_avaliacao": f"avaliacoes/{manifesto_individual.name}",
         "avaliacoes": "avaliacoes/"
     }
 
