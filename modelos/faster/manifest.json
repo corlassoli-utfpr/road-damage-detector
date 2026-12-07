@@ -1,0 +1,14 @@
+{
+    "modelo": "FASTER",
+    "status": "Concluído",
+    "atualizado_em": "2026-12-07T06:50:00-03:00",
+    "ultimo_treinamento": "2026-12-07_00-10-35",
+    "epocas_concluidas": 20,
+    "epocas_meta": 20,
+    "continuacao": false,
+    "checkpoint": {
+        "arquivo": "2026-12-07_00-10-35/faster_model.pth",
+        "tamanho_mb": 158.11
+    },
+    "avaliacoes": "avaliacoes/"
+}

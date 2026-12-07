@@ -1,0 +1,30 @@
+{
+    "experimento": {
+        "modelo": "FASTER",
+        "treinamento": "2026-12-07_00-10-35",
+        "status": "Concluído",
+        "atualizado_em": "2026-12-07T06:50:00-03:00"
+    },
+    "treinamento": {
+        "epocas": 20,
+        "epocas_concluidas": 20,
+        "epocas_anteriores": 0,
+        "epocas_etapa": 20,
+        "batch_size": 8,
+        "tamanho_imagem": 640,
+        "dispositivo": "cuda",
+        "workers": 4,
+        "dataset": "C:\\Users\\JP\\Downloads\\teste_modelos_rdd\\dataset_rdd",
+        "continuacao": false,
+        "limite_imagens": 6000
+    },
+    "avaliacao": {
+        "status": "Pendente"
+    },
+    "checkpoints": [
+        {
+            "arquivo": "../2026-12-07_00-10-35/faster_model.pth",
+            "tamanho_mb": 158.11
+        }
+    ]
+}
