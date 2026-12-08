@@ -103,7 +103,7 @@ def treinar_faster(ctx):
         modelo.train()
         perda_total = 0.0
         barra = tqdm(
-            loader, desc=f"Época {epocas_concluidas + epoca}/{args.epochs}",
+            loader, desc=f"Época {epocas_anteriores + epoca}/{args.epochs}",
             unit="batch", dynamic_ncols=True
         )
 
