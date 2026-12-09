@@ -20,7 +20,8 @@ road-damage-detector/
 │   ├── testar_modelos.py       # Comparação visual e avaliação quantitativa
 │   └── gerar_manifests.py      # Reconstrói os manifestos principais
 ├── modelos/
-│   ├── yolo/                   # Checkpoints, avaliações e manifest.json
+│   ├── yolo/                   # YOLOv8s: checkpoints, avaliações e manifest.json
+│   ├── yolo_n/                 # YOLOv8n: checkpoints, avaliações e manifest.json
 │   └── faster/                 # Checkpoints, avaliações e manifest.json
 ├── imagens_teste/              # Imagens usadas na comparação visual
 ├── resultados/
@@ -162,19 +163,29 @@ Execute os comandos a partir da raiz do repositório. O script principal é `scr
 
 Os checkpoints são salvos durante o treinamento. Quando um treinamento anterior é encontrado, o script pode retomá-lo ou continuar a partir dos pesos existentes, conforme o estado salvo e a meta de épocas solicitada.
 
-### YOLOv8
+### YOLOv8n e YOLOv8s
 
-Treinar ou continuar até uma meta acumulada de 20 épocas:
+As variantes são armazenadas separadamente: `yolo` (ou `yolo-s`) utiliza YOLOv8s, enquanto `yolo-n` utiliza YOLOv8n. Isso evita misturar checkpoints e manifestos.
 
-```bash
-python scripts/treinar.py yolo 20 8 --device cuda --temp-limit 76 --imgsz 640
-```
-
-Iniciar um novo treinamento do zero:
+Treinar ou continuar o YOLOv8s até uma meta acumulada de 60 épocas:
 
 ```bash
-python scripts/treinar.py yolo 20 8 --device cuda --novo
+python scripts/treinar.py yolo-s 60 8 --device cuda --temp-limit 76 --imgsz 640
 ```
+
+Treinar ou continuar o YOLOv8n até uma meta acumulada de 60 épocas:
+
+```bash
+python scripts/treinar.py yolo-n 60 8 --device cuda --temp-limit 76 --imgsz 640
+```
+
+Iniciar um novo treinamento da variante selecionada do zero:
+
+```bash
+python scripts/treinar.py yolo-n 60 8 --device cuda --novo
+```
+
+O comando antigo `python scripts/treinar.py yolo ...` continua funcionando como atalho para YOLOv8s.
 
 ### Faster R-CNN
 
@@ -194,7 +205,7 @@ A ordem dos argumentos posicionais é:
 python scripts/treinar.py [modelo] [epocas] [batch] [limite_imagens]
 ```
 
-- `modelo`: `yolo` ou `faster` (padrão: `yolo`).
+- `modelo`: `yolo`, `yolo-s`, `yolo-n` ou `faster` (padrão: `yolo`; `yolo` e `yolo-s` selecionam YOLOv8s).
 - `epocas`: meta total de épocas desejada.
 - `batch`: quantidade de imagens por batch.
 - `limite_imagens`: limite de imagens do Faster R-CNN; `0` utiliza todas.
@@ -259,7 +270,7 @@ Cada execução cria uma pasta exclusiva em `resultados/comparacoes/`, identific
 
 ## 📊 Modelos atualmente registrados
 
-Os manifestos do repositório registram os seguintes treinamentos finais:
+Os manifestos do repositório registram os seguintes treinamentos anteriores a esta nova etapa:
 
 | Modelo | Checkpoint | Épocas concluídas | Status |
 | :--- | :--- | :---: | :---: |
