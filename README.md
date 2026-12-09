@@ -259,14 +259,83 @@ Cada execução cria uma pasta exclusiva em `resultados/comparacoes/`, identific
 
 ## 📊 Modelos atualmente registrados
 
-Os manifestos do repositório registram os seguintes treinamentos:
+Os manifestos do repositório registram os seguintes treinamentos finais:
 
 | Modelo | Checkpoint | Épocas concluídas | Status |
 | :--- | :--- | :---: | :---: |
-| **YOLOv8s** | `modelos/yolo/2026-12-05_12-47-08/yolo_model.pt` (106,62 MB) | 20 / 20 | Concluído |
-| **Faster R-CNN** | `modelos/faster/2026-12-07_00-10-35/faster_model.pth` (158,11 MB) | 20 / 20 | Concluído |
+| **YOLOv8s** | `modelos/yolo/2026-12-05_12-47-08/yolo_model.pt` (106,62 MB) | 40 / 40 | Concluído |
+| **Faster R-CNN** | `modelos/faster/2026-12-07_00-10-35/faster_model.pth` (158,11 MB) | 40 / 40 | Concluído |
 
-Os caminhos e valores acima representam os registros presentes no momento desta atualização. Novos treinamentos podem alterar o checkpoint mais recente.
+Os pesos não são versionados no GitHub devido ao tamanho dos arquivos. Os caminhos acima identificam os checkpoints utilizados na avaliação final e registrados nos manifestos.
+
+---
+
+## 📈 Resultados da comparação final
+
+A comparação final entre YOLOv8s e Faster R-CNN foi realizada em **09/12/2026**, utilizando os checkpoints dos treinamentos concluídos com 40 épocas.
+
+A avaliação quantitativa utilizou **5.758 imagens de validação**, contendo **8.177 instâncias anotadas**. Para a comparação visual, foram processadas 20 imagens. Ambos os modelos foram avaliados com imagens de tamanho 640 × 640, utilizando CUDA.
+
+### Métricas gerais
+
+| Métrica | YOLOv8s | Faster R-CNN |
+| :--- | :---: | :---: |
+| Precision | **33,12%** | 8,62% |
+| Recall | 69,67% | **74,93%** |
+| mAP50 | **54,87%** | 42,22% |
+| mAP50-95 | **26,04%** | 17,92% |
+| Tempo médio por imagem | **31,68 ms** | 107,71 ms |
+| FPS estimado | **31,56** | 9,28 |
+
+O YOLOv8s apresentou maior Precision, mAP50 e mAP50-95, além de uma inferência aproximadamente 3,4 vezes mais rápida. O Faster R-CNN obteve Recall ligeiramente superior, indicando que identificou uma parcela maior das instâncias anotadas, mas apresentou Precision consideravelmente menor, sugerindo uma quantidade maior de falsos positivos.
+
+### Resultados por classe
+
+A tabela apresenta o mAP50 obtido para cada classe:
+
+| Classe | YOLOv8s | Faster R-CNN |
+| :--- | :---: | :---: |
+| D00 — Trinca longitudinal | **54,61%** | 45,24% |
+| D10 — Trinca transversal | **54,16%** | 40,50% |
+| D20 — Trinca tipo jacaré | **64,31%** | 51,33% |
+| D40 — Buraco / panela | **46,41%** | 31,80% |
+
+O YOLOv8s apresentou mAP50 superior nas quatro classes. D20 obteve os melhores resultados para ambos os modelos, enquanto D40 apresentou os menores valores de mAP50.
+
+### Configuração da avaliação
+
+- Dispositivo: CUDA.
+- Tamanho das imagens: 640 × 640.
+- Confiança para Precision e Recall: 0,05.
+- Confiança mínima para cálculo de AP: 0,001.
+- IoU para Precision e Recall: 0,50.
+- IoU para mAP50-95: de 0,50 a 0,95, em intervalos de 0,05.
+- Imagens para comparação visual: 20.
+- Imagens para avaliação quantitativa: 5.758.
+
+Os tempos de inferência e FPS são valores observados na execução de comparação e devem ser interpretados como estimativas experimentais, não como um benchmark universal. As métricas foram calculadas pela implementação deste projeto, podendo diferir de avaliações realizadas por outras ferramentas ou protocolos.
+
+### Arquivos da avaliação final
+
+Todos os arquivos estão disponíveis em `resultados/comparacoes/2026-12-09_10-08-37/`:
+
+- `metricas.json`: métricas gerais, resultados por classe e configuração da avaliação.
+- `metricas.csv`: métricas em formato tabular.
+- `manifest.txt`: informações da execução, checkpoints utilizados e imagens processadas.
+- `comparacao_metricas.png`: gráfico das métricas gerais.
+- `comparacao_classes.png`: gráfico de mAP por classe.
+- `comparacao_velocidade.png`: gráfico de velocidade.
+- `comparativos_visuais/`: imagens com as detecções dos dois modelos lado a lado.
+
+### Considerações sobre o treinamento
+
+Ambos os modelos concluíram 40 épocas, mas as condições de treinamento não foram idênticas em todas as etapas. O YOLOv8s foi treinado em duas etapas de 20 épocas. O Faster R-CNN passou por etapas com diferentes limites de imagens: 6.000 imagens nas 20 épocas iniciais, 10.000 nas 4 épocas seguintes, 6.000 nas 9 seguintes, 15.000 nas 6 seguintes e, por fim, todas as imagens disponíveis na última época.
+
+Nas continuações do Faster R-CNN, os pesos do modelo foram carregados, mas o estado interno do otimizador não foi preservado: um novo otimizador AdamW foi criado em cada etapa. Essas diferenças devem ser consideradas ao interpretar a comparação. Portanto, os resultados representam o desempenho dos treinamentos realizados neste projeto, e não uma comparação sob condições de treinamento rigorosamente idênticas.
+
+### Conclusão
+
+Considerando conjuntamente Precision, Recall, mAP50, mAP50-95 e velocidade de inferência, o YOLOv8s apresentou o melhor desempenho geral nesta avaliação. O Faster R-CNN obteve Recall superior, mas sua Precision mais baixa indica maior ocorrência de falsos positivos. Para a proposta deste projeto, o YOLOv8s demonstrou ser a alternativa mais adequada entre os dois modelos avaliados.
 
 ---
 
