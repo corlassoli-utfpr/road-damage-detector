@@ -35,7 +35,7 @@ DIR_TEMP = ROOT / ".treino_temp"
 
 # Argumentos CLI
 parser = argparse.ArgumentParser(description="Treinamento YOLOv8 e Faster R-CNN")
-parser.add_argument("target", nargs="?", choices=["yolo", "faster"], default="yolo")
+parser.add_argument("target", nargs="?", choices=["yolo", "yolo-n", "yolo-s", "faster"], default="yolo")
 parser.add_argument("epochs", nargs="?", type=int, default=int(os.getenv("EPOCHS", 10)))
 parser.add_argument("batch", nargs="?", type=int, default=int(os.getenv("BATCH_SIZE", 8)))
 parser.add_argument("limit", nargs="?", type=int, default=int(os.getenv("FASTER_IMAGE_LIMIT", 0)),
@@ -47,6 +47,10 @@ parser.add_argument("--gpu-frac", type=float, default=float(os.getenv("GPU_MEMOR
 parser.add_argument("--temp-limit", type=float, default=float(os.getenv("GPU_TEMP_LIMIT", 76)))
 parser.add_argument("--novo", action="store_true", help="Inicia um novo treinamento")
 args = parser.parse_args()
+
+# Mantém os registros de cada variante YOLO separados.
+args.yolo_variant = "n" if args.target == "yolo-n" else "s"
+args.modelo_id = "yolo_n" if args.target == "yolo-n" else ("yolo" if args.target in ("yolo", "yolo-s") else "faster")
 
 if args.epochs < 1 or args.batch < 1 or args.limit < 0 or not (0 < args.gpu_frac <= 1):
     parser.error("Verifique os limites: epochs>=1, batch>=1, limit>=0, 0<gpu-frac<=1.")
@@ -173,8 +177,9 @@ def atualizar_manifesto_principal(modelo, pasta, checkpoint_nome, status, epocas
             "tamanho_mb": round(checkpoint.stat().st_size / (1024 * 1024), 2),
         }
 
+    nomes_modelos = {"yolo": "YOLOv8s", "yolo_n": "YOLOv8n", "faster": "Faster R-CNN"}
     salvar_json(pasta_modelo / "manifest.json", {
-        "modelo": modelo.upper(),
+        "modelo": nomes_modelos.get(modelo, modelo.upper()),
         "status": status,
         "atualizado_em": data_atual(),
         "ultimo_treinamento": pasta.name,
@@ -194,8 +199,9 @@ def atualizar_manifesto_avaliacao(modelo, pasta, status, epocas_concluidas, epoc
         caminho = caminho_avaliacao(modelo, pasta)
 
     dados = carregar_json(caminho)
+    nomes_modelos = {"yolo": "YOLOv8s", "yolo_n": "YOLOv8n", "faster": "Faster R-CNN"}
     dados["experimento"] = {
-        "modelo": modelo.upper(),
+        "modelo": nomes_modelos.get(modelo, modelo.upper()),
         "treinamento": pasta.name,
         "status": status,
         "atualizado_em": data_atual(),
@@ -212,6 +218,8 @@ def atualizar_manifesto_avaliacao(modelo, pasta, status, epocas_concluidas, epoc
         "dataset": DIR_DATASET.name,
         "continuacao": continuacao,
     }
+    if modelo in ("yolo", "yolo_n"):
+        dados["treinamento"]["variante"] = f"YOLOv8{args.yolo_variant}"
     if modelo == "faster":
         dados["treinamento"]["limite_imagens"] = args.limit
 
@@ -221,7 +229,7 @@ def atualizar_manifesto_avaliacao(modelo, pasta, status, epocas_concluidas, epoc
     if metricas is not None:
         dados["avaliacao"].update(metricas)
 
-    ckpt_nome = "yolo_model.pt" if modelo == "yolo" else "faster_model.pth"
+    ckpt_nome = "yolo_model.pt" if modelo in ("yolo", "yolo_n") else "faster_model.pth"
     ckpt = pasta / ckpt_nome
     dados["checkpoints"] = (
         [{"arquivo": f"../{pasta.name}/{ckpt_nome}", "tamanho_mb": round(ckpt.stat().st_size / (1024 * 1024), 2)}]
@@ -313,7 +321,7 @@ monitorar_batch.contador = 0
 if __name__ == "__main__":
     try:
         data_yaml = validar_dados()
-        if args.target == "yolo":
+        if args.target in ("yolo", "yolo-n", "yolo-s"):
             from treinar_yolo import treinar_yolo
             treinar_yolo(data_yaml, sys.modules[__name__])
         else:
