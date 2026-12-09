@@ -1,11 +1,11 @@
-"""Treinamento e avaliação do YOLOv8."""
+"""Treinamento e avaliação das variantes YOLOv8n e YOLOv8s."""
 
 import shutil
 import torch
 
 
 def treinar_yolo(data_yaml, ctx):
-    """Executa o treinamento do YOLOv8 com retomada e salvamento por época."""
+    """Executa o treinamento da variante selecionada com retomada e salvamento por época."""
     args = ctx.args
     device = ctx.device
     DIR_TEMP = ctx.DIR_TEMP
@@ -22,9 +22,12 @@ def treinar_yolo(data_yaml, ctx):
 
     from ultralytics import YOLO
 
-    pasta = criar_pasta_treinamento("yolo", "yolo_model.pt")
+    modelo_id = args.modelo_id
+    variante = args.yolo_variant
+    nome_modelo = f"YOLOv8{variante}"
+    pasta = criar_pasta_treinamento(modelo_id, "yolo_model.pt")
     checkpoint = pasta / "yolo_model.pt"
-    dados_avaliacao = carregar_json(ultima_avaliacao("yolo", pasta))
+    dados_avaliacao = carregar_json(ultima_avaliacao(modelo_id, pasta))
     dados_treinamento = dados_avaliacao.get("treinamento", {})
     epocas_concluidas = int(dados_treinamento.get("epocas_concluidas", 0))
     epocas_anteriores = int(dados_treinamento.get("epocas_anteriores", 0))
@@ -70,24 +73,24 @@ def treinar_yolo(data_yaml, ctx):
             print(f"Nova meta acumulada: {epocas_meta} épocas.")
             print(f"Épocas adicionais: {epocas_treinamento}.")
     else:
-        modelo = YOLO("yolov8s.pt")
+        modelo = YOLO(f"yolov8{variante}.pt")
         epocas_anteriores = 0
         epocas_concluidas = 0
-        print("Iniciando novo treinamento com YOLOv8s.")
+        print(f"Iniciando novo treinamento com {nome_modelo}.")
 
-    arquivo_avaliacao = caminho_avaliacao("yolo", pasta)
-    definir_contexto("yolo", pasta, "yolo_model.pt", epocas_concluidas,
+    arquivo_avaliacao = caminho_avaliacao(modelo_id, pasta)
+    definir_contexto(modelo_id, pasta, "yolo_model.pt", epocas_concluidas,
                      epocas_anteriores, epocas_treinamento, epocas_meta,
                      continuacao, arquivo_avaliacao)
 
     atualizar_manifesto_avaliacao(
-        modelo="yolo", pasta=pasta, status="Em andamento",
+        modelo=modelo_id, pasta=pasta, status="Em andamento",
         epocas_concluidas=epocas_concluidas, epocas_anteriores=epocas_anteriores,
         epocas_etapa=epocas_treinamento, epocas_meta=epocas_meta,
         continuacao=continuacao, status_avaliacao="Aguardando validação"
     )
     atualizar_manifesto_principal(
-        modelo="yolo", pasta=pasta, checkpoint_nome="yolo_model.pt",
+        modelo=modelo_id, pasta=pasta, checkpoint_nome="yolo_model.pt",
         status="Em andamento", epocas_concluidas=epocas_concluidas,
         epocas_meta=epocas_meta, continuacao=continuacao
     )
@@ -102,12 +105,12 @@ def treinar_yolo(data_yaml, ctx):
         progresso = min(epocas_anteriores + trainer.epoch + 1, epocas_meta)
         atualizar_progresso(progresso)
         atualizar_manifesto_principal(
-            modelo="yolo", pasta=pasta, checkpoint_nome="yolo_model.pt",
+            modelo=modelo_id, pasta=pasta, checkpoint_nome="yolo_model.pt",
             status="Em andamento", epocas_concluidas=progresso,
             epocas_meta=epocas_meta, continuacao=continuacao
         )
         atualizar_manifesto_avaliacao(
-            modelo="yolo", pasta=pasta, status="Em andamento",
+            modelo=modelo_id, pasta=pasta, status="Em andamento",
             epocas_concluidas=progresso, epocas_anteriores=epocas_anteriores,
             epocas_etapa=epocas_treinamento, epocas_meta=epocas_meta,
             continuacao=continuacao, status_avaliacao="Aguardando validação"
@@ -128,18 +131,18 @@ def treinar_yolo(data_yaml, ctx):
     epocas_concluidas = epocas_meta
     atualizar_progresso(epocas_concluidas)
     atualizar_manifesto_avaliacao(
-        modelo="yolo", pasta=pasta, status="Concluído",
+        modelo=modelo_id, pasta=pasta, status="Concluído",
         epocas_concluidas=epocas_concluidas, epocas_anteriores=epocas_anteriores,
         epocas_etapa=epocas_treinamento, epocas_meta=epocas_meta,
         continuacao=continuacao, metricas=metricas,
         status_avaliacao="Concluída" if metricas else "Métricas indisponíveis"
     )
     atualizar_manifesto_principal(
-        modelo="yolo", pasta=pasta, checkpoint_nome="yolo_model.pt",
+        modelo=modelo_id, pasta=pasta, checkpoint_nome="yolo_model.pt",
         status="Concluído", epocas_concluidas=epocas_concluidas,
         epocas_meta=epocas_meta, continuacao=continuacao
     )
-    print(f"Treinamento concluído. Pesos salvos em: {checkpoint}")
+    print(f"Treinamento de {nome_modelo} concluído. Pesos salvos em: {checkpoint}")
     print(f"Avaliação registrada em: {arquivo_avaliacao}")
 
 
