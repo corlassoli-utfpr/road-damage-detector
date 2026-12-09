@@ -74,21 +74,21 @@ def localizar_checkpoint(modelo, nome_arquivo):
     return treino / nome_arquivo
 
 
-
 def carregar_modelos():
     """Carrega o checkpoint mais recente de cada um dos três modelos."""
     modelos, checkpoints = {}, {}
 
     for chave, config in MODELOS.items():
-        pesos = localizar_checkpoint(config["pasta"], "yolo_model.pt" if config["tipo"] == "yolo" else "faster_model.pth")
+        nome_checkpoint = "yolo_model.pt" if config["tipo"] == "yolo" else "faster_model.pth"
+        pesos = localizar_checkpoint(config["pasta"], nome_checkpoint)
         checkpoints[chave] = pesos
 
         if config["tipo"] == "yolo":
-            print(f"\\nCarregando {config['nome']}.")
+            print(f"\nCarregando {config['nome']}.")
             modelos[chave] = YOLO(str(pesos))
             continue
 
-        print(f"\\nCarregando {config['nome']}.")
+        print(f"\nCarregando {config['nome']}.")
         from torchvision.models.detection import fasterrcnn_resnet50_fpn
         from torchvision.models.detection.faster_rcnn import FastRCNNPredictor
 
@@ -100,7 +100,9 @@ def carregar_modelos():
             modelo.roi_heads.box_predictor.cls_score.in_features, 5
         )
         checkpoint = torch.load(pesos, map_location=DEVICE, weights_only=False)
-        estado_modelo = checkpoint.get("model_state_dict", checkpoint) if isinstance(checkpoint, dict) else checkpoint
+        estado_modelo = checkpoint
+        if isinstance(checkpoint, dict):
+            estado_modelo = checkpoint.get("model_state_dict", checkpoint)
         modelo.load_state_dict(estado_modelo)
         modelos[chave] = modelo.to(DEVICE).eval()
 
@@ -294,7 +296,7 @@ def avaliar_modelos(modelos):
     predicoes = {chave: [] for chave in modelos}
     anotacoes = []
 
-    print(f"\\nAvaliação quantitativa: {len(caminhos)} imagens de validação.")
+    print(f"\nAvaliação quantitativa: {len(caminhos)} imagens de validação.")
     for i, caminho in enumerate(caminhos, 1):
         print(f"\\rValidando {i}/{len(caminhos)}: {caminho.name}", end="", flush=True)
         with Image.open(caminho) as original:
@@ -305,7 +307,7 @@ def avaliar_modelos(modelos):
             eh_yolo = MODELOS[chave]["tipo"] == "yolo"
             predicoes[chave].append(detectar(imagem, modelo, eh_yolo, AP_CONF_THRESHOLD))
 
-    print("\\nCalculando métricas...")
+    print("\nCalculando métricas...")
     metricas = {chave: calcular_metricas(pred, anotacoes) for chave, pred in predicoes.items()}
 
     print("Medindo velocidade de inferência...")
@@ -493,7 +495,7 @@ def registrar_manifesto(pasta_saida, imagens_teste, checkpoints, quantidade_vali
         linhas.append(f"{config['nome']}: {caminho.parent.name}/{caminho.name}")
 
     linhas.extend(["", "Imagens processadas:", *(f"- {imagem.name}" for imagem in imagens_teste)])
-    (pasta_saida / "manifest.txt").write_text("\\n".join(linhas) + "\\n", encoding="utf-8")
+    (pasta_saida / "manifest.txt").write_text("\n".join(linhas) + "\n", encoding="utf-8")
 
 
 def main():
@@ -514,7 +516,7 @@ def main():
     pasta_visuais = pasta_saida / "comparativos_visuais"
     pasta_visuais.mkdir()
 
-    print(f"\\nComparação visual de {len(imagens_teste)} imagens...")
+    print(f"\nComparação visual de {len(imagens_teste)} imagens...")
     for indice, caminho in enumerate(imagens_teste, 1):
         print(f"Processando imagem {indice}/{len(imagens_teste)}: {caminho.name}")
         with Image.open(caminho) as original:
@@ -540,7 +542,7 @@ def main():
     criar_graficos(resultado, pasta_saida)
     registrar_manifesto(pasta_saida, imagens_teste, checkpoints, resultado["quantidade_imagens"])
 
-    print(f"\\nComparação concluída. Resultados salvos em: {pasta_saida}")
+    print(f"\nComparação concluída. Resultados salvos em: {pasta_saida}")
     for chave, config in MODELOS.items():
         geral = resultado["metricas"][chave]["geral"]
         tempo = resultado["velocidade"][chave]
