@@ -58,8 +58,14 @@ def treinar_faster(ctx):
     modelo.roi_heads.box_predictor = FastRCNNPredictor(
         modelo.roi_heads.box_predictor.cls_score.in_features, 5
     )
+    dados_checkpoint = None
     if continuacao:
-        modelo.load_state_dict(torch.load(checkpoint, map_location=device, weights_only=False))
+        dados_checkpoint = torch.load(checkpoint, map_location=device, weights_only=False)
+        estado_modelo = (
+            dados_checkpoint.get("model_state_dict", dados_checkpoint)
+            if isinstance(dados_checkpoint, dict) else dados_checkpoint
+        )
+        modelo.load_state_dict(estado_modelo)
     modelo.to(device)
 
     arquivo_avaliacao = caminho_avaliacao("faster", pasta)
@@ -70,6 +76,9 @@ def treinar_faster(ctx):
     )
 
     otimizador = torch.optim.AdamW(modelo.parameters(), lr=1e-4)
+    if isinstance(dados_checkpoint, dict) and "optimizer_state_dict" in dados_checkpoint:
+        otimizador.load_state_dict(dados_checkpoint["optimizer_state_dict"])
+
     dataset = RDDDataset(args.limit, DIR_DATASET)
     total_imagens = sum(
         1 for p in (DIR_DATASET / "train" / "images").iterdir()
@@ -134,7 +143,12 @@ def treinar_faster(ctx):
                 media=f"{perda_total / passo:.4f}"
             )
 
-        torch.save(modelo.state_dict(), checkpoint)
+        # Salva também o otimizador para permitir uma retomada mais fiel.
+        torch.save({
+            "epoch": epocas_anteriores + epoca,
+            "model_state_dict": modelo.state_dict(),
+            "optimizer_state_dict": otimizador.state_dict(),
+        }, checkpoint)
         media = perda_total / len(loader)
         epocas_concluidas = epocas_anteriores + epoca
         atualizar_progresso(epocas_concluidas)
