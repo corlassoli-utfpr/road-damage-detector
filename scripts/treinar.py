@@ -33,6 +33,8 @@ DIR_MODELS = caminho_env("MODELS_DIR", "./modelos")
 DIR_CONFIG = DIR_DATASET / "data.yaml"
 DIR_TEMP = ROOT / ".treino_temp"
 
+NOMES_MODELOS = {"yolo": "YOLOv8s", "yolo_n": "YOLOv8n", "faster": "Faster R-CNN"}
+
 # Argumentos CLI
 parser = argparse.ArgumentParser(description="Treinamento YOLOv8 e Faster R-CNN")
 parser.add_argument("target", nargs="?", choices=["yolo", "yolo-n", "yolo-s", "faster"], default="yolo")
@@ -48,9 +50,14 @@ parser.add_argument("--temp-limit", type=float, default=float(os.getenv("GPU_TEM
 parser.add_argument("--novo", action="store_true", help="Inicia um novo treinamento")
 args = parser.parse_args()
 
-# Mantém os registros de cada variante YOLO separados.
-args.yolo_variant = "n" if args.target == "yolo-n" else "s"
-args.modelo_id = "yolo_n" if args.target == "yolo-n" else ("yolo" if args.target in ("yolo", "yolo-s") else "faster")
+# Cada variante possui sua própria pasta de checkpoints e manifestos.
+args.yolo_variant = {"yolo": "s", "yolo-s": "s", "yolo-n": "n"}.get(args.target)
+args.modelo_id = {
+    "yolo": "yolo",
+    "yolo-s": "yolo",
+    "yolo-n": "yolo_n",
+    "faster": "faster",
+}[args.target]
 
 if args.epochs < 1 or args.batch < 1 or args.limit < 0 or not (0 < args.gpu_frac <= 1):
     parser.error("Verifique os limites: epochs>=1, batch>=1, limit>=0, 0<gpu-frac<=1.")
@@ -177,9 +184,8 @@ def atualizar_manifesto_principal(modelo, pasta, checkpoint_nome, status, epocas
             "tamanho_mb": round(checkpoint.stat().st_size / (1024 * 1024), 2),
         }
 
-    nomes_modelos = {"yolo": "YOLOv8s", "yolo_n": "YOLOv8n", "faster": "Faster R-CNN"}
     salvar_json(pasta_modelo / "manifest.json", {
-        "modelo": nomes_modelos.get(modelo, modelo.upper()),
+        "modelo": NOMES_MODELOS.get(modelo, modelo.upper()),
         "status": status,
         "atualizado_em": data_atual(),
         "ultimo_treinamento": pasta.name,
@@ -199,7 +205,6 @@ def atualizar_manifesto_avaliacao(modelo, pasta, status, epocas_concluidas, epoc
         caminho = caminho_avaliacao(modelo, pasta)
 
     dados = carregar_json(caminho)
-    nomes_modelos = {"yolo": "YOLOv8s", "yolo_n": "YOLOv8n", "faster": "Faster R-CNN"}
     dados["experimento"] = {
         "modelo": nomes_modelos.get(modelo, modelo.upper()),
         "treinamento": pasta.name,
