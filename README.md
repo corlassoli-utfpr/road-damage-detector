@@ -189,10 +189,10 @@ O comando antigo `python scripts/treinar.py yolo ...` continua funcionando como 
 
 ### Faster R-CNN
 
-Treinar ou continuar até uma meta acumulada de 20 épocas, usando todas as imagens de treino:
+Treinar ou continuar o Faster R-CNN até uma meta acumulada de 60 épocas, usando todas as imagens de treino:
 
 ```bash
-python scripts/treinar.py faster 20 2 0 --device cuda
+python scripts/treinar.py faster 60 2 0 --device cuda
 ```
 
 Para limitar a quantidade de imagens utilizadas, substitua o último argumento `0` pelo limite desejado. Por exemplo, `6000` utiliza até 6.000 imagens.
@@ -241,7 +241,7 @@ A comparação gera uma imagem visual com três painéis, além de gráficos, ar
 
 A execução realiza duas etapas:
 
-1. **Comparação visual:** processa as imagens de `imagens_teste/` e gera imagens lado a lado, com as detecções dos três modelos lado a lado: YOLOv8n, YOLOv8s e Faster R-CNN.
+1. **Comparação visual:** processa as imagens de `imagens_teste/` e gera imagens lado a lado, com três painéis: YOLOv8n, YOLOv8s e Faster R-CNN.
 2. **Avaliação quantitativa:** utiliza todas as imagens e anotações de `dataset_rdd/val/images` e `dataset_rdd/val/labels`, independentemente da quantidade de imagens da pasta de teste visual.
 
 ### Métricas calculadas
