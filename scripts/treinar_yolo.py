@@ -124,7 +124,7 @@ def treinar_yolo(data_yaml, ctx):
     modelo.train(
         data=str(data_yaml), epochs=epocas_treinamento, batch=args.batch,
         imgsz=args.imgsz, device=str(device), workers=args.workers,
-        project=str(DIR_TEMP), name="yolo", exist_ok=True, resume=resume
+        project=str(DIR_TEMP), name=f"yolo_{variante}", exist_ok=True, resume=resume
     )
 
     metricas = extrair_metricas_yolo(modelo)
