@@ -99,7 +99,9 @@ def carregar_modelos():
         modelo.roi_heads.box_predictor = FastRCNNPredictor(
             modelo.roi_heads.box_predictor.cls_score.in_features, 5
         )
-        modelo.load_state_dict(torch.load(pesos, map_location=DEVICE, weights_only=False))
+        checkpoint = torch.load(pesos, map_location=DEVICE, weights_only=False)
+        estado_modelo = checkpoint.get("model_state_dict", checkpoint) if isinstance(checkpoint, dict) else checkpoint
+        modelo.load_state_dict(estado_modelo)
         modelos[chave] = modelo.to(DEVICE).eval()
 
     return modelos, checkpoints
