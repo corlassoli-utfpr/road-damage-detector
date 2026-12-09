@@ -57,10 +57,6 @@ dataset_rdd/train/labels/
 dataset_rdd/val/images/
 dataset_rdd/val/labels/
 
-# Resultados gerados
-resultados/*
-!resultados/.gitkeep
-
 # Modelos gerados
 modelos/*
 !modelos/**/

@@ -1,9 +1,9 @@
 {
     "modelo": "FASTER",
-    "status": "Interrompido",
-    "atualizado_em": "2026-12-08T12:23:38-03:00",
+    "status": "Concluído",
+    "atualizado_em": "2026-12-09T09:42:05-03:00",
     "ultimo_treinamento": "2026-12-07_00-10-35",
-    "epocas_concluidas": 33,
+    "epocas_concluidas": 40,
     "epocas_meta": 40,
     "continuacao": true,
     "checkpoint": {
