@@ -206,7 +206,7 @@ def atualizar_manifesto_avaliacao(modelo, pasta, status, epocas_concluidas, epoc
 
     dados = carregar_json(caminho)
     dados["experimento"] = {
-        "modelo": nomes_modelos.get(modelo, modelo.upper()),
+        "modelo": NOMES_MODELOS.get(modelo, modelo.upper()),
         "treinamento": pasta.name,
         "status": status,
         "atualizado_em": data_atual(),
