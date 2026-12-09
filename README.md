@@ -1,6 +1,6 @@
-# Detecção de Danos em Pavimento (YOLOv8 vs Faster R-CNN) - RDD2022
+# Detecção de Danos em Pavimento (YOLOv8n, YOLOv8s e Faster R-CNN) - RDD2022
 
-Projeto unificado para treinamento, gerenciamento de checkpoints e manifestos, comparação visual e avaliação quantitativa dos modelos **YOLOv8** e **Faster R-CNN**, utilizando o dataset **RDD2022**.
+Projeto unificado para treinamento, gerenciamento de checkpoints e manifestos, comparação visual e avaliação quantitativa dos modelos **YOLOv8n**, **YOLOv8s** e **Faster R-CNN**, utilizando o dataset **RDD2022**.
 
 ---
 
@@ -235,11 +235,13 @@ Execute:
 python scripts/testar_modelos.py
 ```
 
-O script localiza automaticamente o checkpoint mais recente de cada modelo em `MODELS_DIR`. Portanto, é necessário que existam pesos treinados para YOLOv8 e Faster R-CNN.
+O script localiza automaticamente o checkpoint mais recente de cada modelo em `MODELS_DIR`. Portanto, é necessário que existam pesos treinados para YOLOv8n, YOLOv8s e Faster R-CNN.
+
+A comparação gera uma imagem visual com três painéis, além de gráficos, arquivos JSON/CSV e um manifesto que registra os três checkpoints utilizados.
 
 A execução realiza duas etapas:
 
-1. **Comparação visual:** processa as imagens de `imagens_teste/` e gera imagens lado a lado, com as detecções do YOLOv8 à esquerda e as do Faster R-CNN à direita.
+1. **Comparação visual:** processa as imagens de `imagens_teste/` e gera imagens lado a lado, com as detecções dos três modelos lado a lado: YOLOv8n, YOLOv8s e Faster R-CNN.
 2. **Avaliação quantitativa:** utiliza todas as imagens e anotações de `dataset_rdd/val/images` e `dataset_rdd/val/labels`, independentemente da quantidade de imagens da pasta de teste visual.
 
 ### Métricas calculadas
@@ -283,7 +285,7 @@ Os pesos não são versionados no GitHub devido ao tamanho dos arquivos. Os cami
 
 ## 📈 Resultados da comparação final
 
-A comparação final entre YOLOv8s e Faster R-CNN foi realizada em **09/12/2026**, utilizando os checkpoints dos treinamentos concluídos com 40 épocas.
+A comparação registrada abaixo foi realizada em **09/12/2026**, antes da inclusão do YOLOv8n. Os próximos experimentos serão comparados entre YOLOv8n, YOLOv8s e Faster R-CNN após a conclusão dos novos treinamentos.
 
 A avaliação quantitativa utilizou **5.758 imagens de validação**, contendo **8.177 instâncias anotadas**. Para a comparação visual, foram processadas 20 imagens. Ambos os modelos foram avaliados com imagens de tamanho 640 × 640, utilizando CUDA.
 
@@ -362,4 +364,4 @@ Para reconstruir os manifestos principais com base nos registros individuais dis
 python scripts/gerar_manifests.py
 ```
 
-Esse comando atualiza os manifestos principais de YOLOv8 e Faster R-CNN. Ele não realiza treinamento nem avaliação dos modelos.
+Esse comando atualiza os manifestos principais de YOLOv8n, YOLOv8s e Faster R-CNN. Ele não realiza treinamento nem avaliação dos modelos.
