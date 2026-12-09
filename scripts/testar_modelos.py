@@ -281,7 +281,6 @@ def medir_inferencia(caminhos, modelo, eh_yolo):
     }
 
 
-
 def avaliar_modelos(modelos):
     """Avalia os três modelos no mesmo conjunto de validação."""
     pasta_imgs = DIR_DATASET / "val" / "images"
@@ -298,7 +297,7 @@ def avaliar_modelos(modelos):
 
     print(f"\nAvaliação quantitativa: {len(caminhos)} imagens de validação.")
     for i, caminho in enumerate(caminhos, 1):
-        print(f"\\rValidando {i}/{len(caminhos)}: {caminho.name}", end="", flush=True)
+        print(f"\rValidando {i}/{len(caminhos)}: {caminho.name}", end="", flush=True)
         with Image.open(caminho) as original:
             imagem = original.convert("RGB")
 
@@ -472,7 +471,6 @@ def criar_pasta_resultados():
         c += 1
     pasta.mkdir(parents=True)
     return pasta
-
 
 
 def registrar_manifesto(pasta_saida, imagens_teste, checkpoints, quantidade_validacao):
