@@ -17,8 +17,11 @@ if not MODELS_DIR.is_absolute():
 
 MODELOS = {
     "yolo": "yolo_model.pt",
+    "yolo_n": "yolo_model.pt",
     "faster": "faster_model.pth",
 }
+
+NOMES_MODELOS = {"yolo": "YOLOv8s", "yolo_n": "YOLOv8n", "faster": "Faster R-CNN"}
 
 
 def carregar_json(caminho):
@@ -89,7 +92,7 @@ def atualizar_manifesto(modelo, nome_checkpoint):
     checkpoints = dados.get("checkpoints", [])
 
     salvar_json(pasta_modelo / "manifest.json", {
-        "modelo": modelo.upper(),
+        "modelo": NOMES_MODELOS.get(modelo, modelo.upper()),
         "status": experimento.get("status", "Não informado"),
         "atualizado_em": datetime.now().astimezone().isoformat(timespec="seconds"),
         "ultimo_treinamento": treinamento.name,
