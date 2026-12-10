@@ -41,6 +41,98 @@ Os pesos dos modelos e o dataset não precisam ser versionados junto com o códi
 
 ---
 
+## 🐳 Execução com Docker
+
+O projeto também pode ser executado em um container Docker, mantendo as dependências isoladas do ambiente Python local. A configuração utiliza PyTorch com CUDA 12.4 e disponibiliza a GPU NVIDIA para o container.
+
+### Requisitos
+
+- Docker Desktop atualizado com integração WSL2 (Windows) ou Docker Engine (Linux).
+- Docker Compose v2.30.0 ou superior.
+- Driver NVIDIA compatível e suporte a GPU no Docker. No Windows, habilite a integração WSL2 no Docker Desktop; no Linux, configure o NVIDIA Container Toolkit.
+- Dataset RDD2022 disponível localmente em `dataset_rdd/`.
+
+A imagem base já inclui PyTorch e Torchvision compatíveis entre si. O processo de instalação adiciona as demais dependências sem reinstalar essas bibliotecas.
+
+### Preparar e construir a imagem
+
+Na raiz do projeto, copie o arquivo de configuração, caso ainda não tenha feito:
+
+Windows PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Linux:
+
+```bash
+cp .env.example .env
+```
+
+Construa a imagem:
+
+```bash
+docker compose build
+```
+
+### Verificar o acesso à GPU
+
+Antes de iniciar um treinamento, confirme que o container consegue acessar a GPU:
+
+```bash
+docker compose run --rm trainer -c "import torch; print('CUDA disponível:', torch.cuda.is_available()); print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'GPU não detectada')"
+```
+
+Se CUDA não estiver disponível, verifique a configuração do driver NVIDIA e do Docker antes de iniciar os treinamentos.
+
+### Executar os scripts
+
+Os comandos são executados a partir da raiz do projeto, dentro do container:
+
+Treinamento de teste do YOLOv8n:
+
+```bash
+docker compose run --rm trainer scripts/treinar.py yolo-n 2 2 --device cuda --workers 0
+```
+
+Treinamento de teste do YOLOv8s:
+
+```bash
+docker compose run --rm trainer scripts/treinar.py yolo-s 2 2 --device cuda --workers 0
+```
+
+Treinamento do Faster R-CNN:
+
+```bash
+docker compose run --rm trainer scripts/treinar.py faster 2 1 0 --device cuda --workers 0
+```
+
+Comparação dos três modelos:
+
+```bash
+docker compose run --rm trainer scripts/testar_modelos.py
+```
+
+Os exemplos acima são testes curtos. Para os treinamentos definitivos, substitua as épocas e os batches pelos valores planejados na seção de treinamento. Na GTX 1660 Ti com 6 GB de VRAM, comece com batches reduzidos e aumente somente se houver memória disponível.
+
+### Persistência dos arquivos
+
+O Docker Compose monta os diretórios locais no container:
+
+| Diretório local | Uso no container |
+| :--- | :--- |
+| `dataset_rdd/` | Dataset, montado somente para leitura. |
+| `imagens_teste/` | Imagens da comparação visual, somente para leitura. |
+| `modelos/` | Checkpoints e manifestos, com gravação habilitada. |
+| `resultados/` | Gráficos, métricas e comparativos, com gravação habilitada. |
+
+Os checkpoints e resultados permanecem nas pastas locais mesmo após o encerramento ou remoção do container. O container é criado novamente a cada comando com `--rm`, mas os dados montados não são apagados.
+
+Para executar sem Docker, continue utilizando os comandos Python descritos nas seções seguintes.
+
+---
+
 ## ⚙️ Instalação e configuração
 
 ### 1. Clonar o repositório
