@@ -1,0 +1,34 @@
+{
+    "experimento": {
+        "modelo": "YOLOv8n",
+        "treinamento": "2026-12-09_22-47-26",
+        "status": "Concluído",
+        "atualizado_em": "2026-12-10T12:26:15-03:00"
+    },
+    "treinamento": {
+        "epocas": 40,
+        "epocas_concluidas": 40,
+        "epocas_anteriores": 0,
+        "epocas_etapa": 40,
+        "batch_size": 8,
+        "tamanho_imagem": 640,
+        "dispositivo": "cuda",
+        "workers": 4,
+        "dataset": "dataset_rdd",
+        "continuacao": false,
+        "variante": "YOLOv8n"
+    },
+    "avaliacao": {
+        "status": "Concluída",
+        "precision": 0.58512,
+        "recall": 0.48321,
+        "map50": 0.5137,
+        "map50_95": 0.26233
+    },
+    "checkpoints": [
+        {
+            "arquivo": "../2026-12-09_22-47-26/yolo_model.pt",
+            "tamanho_mb": 18.25
+        }
+    ]
+}

@@ -1,0 +1,35 @@
+Comparação entre YOLOv8n, YOLOv8s e Faster R-CNN
+Data e hora: 2026-12-10 13:16:55
+Imagens para comparação visual: 20
+Imagens de validação: 5758
+Dispositivo: cuda
+Confiança para Precision/Recall: 0.05
+Confiança mínima para cálculo de AP: 0.001
+Tamanho da imagem: 640
+
+Pesos utilizados:
+YOLOv8n: 2026-12-09_22-47-26/yolo_model.pt
+YOLOv8s: 2026-12-05_12-47-08/yolo_model.pt
+Faster R-CNN: 2026-12-07_00-10-35/faster_model.pth
+
+Imagens processadas:
+- teste_001.jfif
+- teste_002.jfif
+- teste_003.jfif
+- teste_004.jfif
+- teste_005.jfif
+- teste_006.jfif
+- teste_007.jfif
+- teste_008.jfif
+- teste_009.jfif
+- teste_010.jfif
+- teste_011.jfif
+- teste_012.jfif
+- teste_013.jfif
+- teste_014.jfif
+- teste_015.jfif
+- teste_016.jfif
+- teste_017.jfif
+- teste_018.jfif
+- teste_019.jfif
+- teste_020.jfif

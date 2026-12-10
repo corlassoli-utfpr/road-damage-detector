@@ -1,0 +1,14 @@
+{
+    "modelo": "YOLOv8n",
+    "status": "Concluído",
+    "atualizado_em": "2026-12-10T12:26:15-03:00",
+    "ultimo_treinamento": "2026-12-09_22-47-26",
+    "epocas_concluidas": 40,
+    "epocas_meta": 40,
+    "continuacao": false,
+    "checkpoint": {
+        "arquivo": "2026-12-09_22-47-26/yolo_model.pt",
+        "tamanho_mb": 18.25
+    },
+    "avaliacoes": "avaliacoes/"
+}
