@@ -24,7 +24,7 @@ services:
       FASTER_IMAGE_LIMIT: ${FASTER_IMAGE_LIMIT:-0}
       CONF_THRESHOLD: ${CONF_THRESHOLD:-0.05}
     volumes:
-      - ./dataset_rdd:/app/dataset_rdd:ro
+      - ./dataset_rdd:/app/dataset_rdd
       - ./imagens_teste:/app/imagens_teste:ro
       - ./modelos:/app/modelos
       - ./resultados:/app/resultados
