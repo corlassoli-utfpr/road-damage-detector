@@ -1,4 +1,4 @@
-""""Treinamento do Faster R-CNN."""
+"""Treinamento do Faster R-CNN."""
 
 import os
 
@@ -181,7 +181,7 @@ def treinar_faster(ctx):
     ):
         estados_cuda = dados_checkpoint["cuda_rng_state"]
         if len(estados_cuda) == torch.cuda.device_count():
-            torch.cuda.set_rng_state_all(estados_cuda)
+            torch.cuda.set_rng_state_all([estado.cpu() for estado in estados_cuda])
         else:
             print("Quantidade de GPUs diferente; estado aleatório CUDA não restaurado.")
 
