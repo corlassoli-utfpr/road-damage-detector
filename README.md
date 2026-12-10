@@ -10,9 +10,6 @@ Projeto unificado para treinamento, gerenciamento de checkpoints e manifestos, c
 road-damage-detector/
 ├── README.md                   # Documentação principal
 ├── requirements.txt            # Dependências Python
-├── Dockerfile                  # Imagem do ambiente de treinamento
-├── docker-compose.yml          # Execução com suporte à GPU
-├── .dockerignore               # Arquivos excluídos da imagem
 ├── .env.example                # Exemplo de configuração
 ├── .gitignore
 ├── scripts/
