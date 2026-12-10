@@ -10,6 +10,9 @@ Projeto unificado para treinamento, gerenciamento de checkpoints e manifestos, c
 road-damage-detector/
 ├── README.md                   # Documentação principal
 ├── requirements.txt            # Dependências Python
+├── Dockerfile                  # Imagem do ambiente de treinamento
+├── docker-compose.yml          # Execução com suporte à GPU
+├── .dockerignore               # Arquivos excluídos da imagem
 ├── .env.example                # Exemplo de configuração
 ├── .gitignore
 ├── scripts/
@@ -122,12 +125,12 @@ O Docker Compose monta os diretórios locais no container:
 
 | Diretório local | Uso no container |
 | :--- | :--- |
-| `dataset_rdd/` | Dataset, montado somente para leitura. |
+| `dataset_rdd/` | Dataset, com gravação habilitada para permitir a criação dos arquivos de cache do treinamento. |
 | `imagens_teste/` | Imagens da comparação visual, somente para leitura. |
 | `modelos/` | Checkpoints e manifestos, com gravação habilitada. |
 | `resultados/` | Gráficos, métricas e comparativos, com gravação habilitada. |
 
-Os checkpoints e resultados permanecem nas pastas locais mesmo após o encerramento ou remoção do container. O container é criado novamente a cada comando com `--rm`, mas os dados montados não são apagados.
+O dataset é montado com gravação habilitada porque o carregador do YOLO pode criar arquivos de cache junto aos rótulos. Os checkpoints e resultados permanecem nas pastas locais mesmo após o encerramento ou remoção do container. O container é criado novamente a cada comando com `--rm`, mas os dados montados não são apagados.
 
 Para executar sem Docker, continue utilizando os comandos Python descritos nas seções seguintes.
 
