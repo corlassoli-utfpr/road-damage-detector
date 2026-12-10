@@ -1,0 +1,30 @@
+services:
+  trainer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: road-damage-detector:latest
+    working_dir: /app
+    init: true
+    shm_size: "4gb"
+    gpus: all
+    environment:
+      PYTHONUNBUFFERED: "1"
+      DATASET_DIR: /app/dataset_rdd
+      TEST_IMAGES_DIR: /app/imagens_teste
+      MODELS_DIR: /app/modelos
+      RESULTS_DIR: /app/resultados
+      EPOCHS: ${EPOCHS:-10}
+      BATCH_SIZE: ${BATCH_SIZE:-8}
+      IMAGE_SIZE: ${IMAGE_SIZE:-640}
+      DEVICE: ${DEVICE:-auto}
+      NUM_WORKERS: ${NUM_WORKERS:-2}
+      GPU_MEMORY_LIMIT: ${GPU_MEMORY_LIMIT:-0.85}
+      GPU_TEMP_LIMIT: ${GPU_TEMP_LIMIT:-76}
+      FASTER_IMAGE_LIMIT: ${FASTER_IMAGE_LIMIT:-0}
+      CONF_THRESHOLD: ${CONF_THRESHOLD:-0.05}
+    volumes:
+      - ./dataset_rdd:/app/dataset_rdd:ro
+      - ./imagens_teste:/app/imagens_teste:ro
+      - ./modelos:/app/modelos
+      - ./resultados:/app/resultados
