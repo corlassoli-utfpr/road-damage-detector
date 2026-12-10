@@ -355,7 +355,7 @@ Na implementação atual, Precision e Recall utilizam o limiar de confiança def
 
 Cada execução cria uma pasta exclusiva em `resultados/comparacoes/`, identificada pela data e hora, contendo:
 
-- `comparativos_visuais/`: imagens com as detecções dos dois modelos lado a lado.
+- `comparativos_visuais/`: imagens com as detecções dos três modelos lado a lado.
 - `comparacao_metricas.png`: comparação das métricas gerais.
 - `comparacao_classes.png`: comparação de mAP por classe.
 - `comparacao_velocidade.png`: comparação de tempo médio e FPS.
@@ -433,7 +433,7 @@ Todos os arquivos estão disponíveis em `resultados/comparacoes/2026-12-09_10-0
 - `comparacao_metricas.png`: gráfico das métricas gerais.
 - `comparacao_classes.png`: gráfico de mAP por classe.
 - `comparacao_velocidade.png`: gráfico de velocidade.
-- `comparativos_visuais/`: imagens com as detecções dos dois modelos lado a lado.
+- `comparativos_visuais/`: imagens com as detecções dos três modelos lado a lado.
 
 ### Considerações sobre o treinamento
 
