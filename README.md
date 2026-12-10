@@ -1,6 +1,6 @@
-# Detecção de Danos em Pavimento (YOLOv8 vs Faster R-CNN) - RDD2022
+# Detecção de Danos em Pavimento (YOLOv8n, YOLOv8s e Faster R-CNN) - RDD2022
 
-Projeto unificado para treinamento, gerenciamento de checkpoints e manifestos, comparação visual e avaliação quantitativa dos modelos **YOLOv8** e **Faster R-CNN**, utilizando o dataset **RDD2022**.
+Projeto unificado para treinamento, gerenciamento de checkpoints e manifestos, comparação visual e avaliação quantitativa dos modelos **YOLOv8n**, **YOLOv8s** e **Faster R-CNN**, utilizando o dataset **RDD2022**.
 
 ---
 
@@ -10,6 +10,9 @@ Projeto unificado para treinamento, gerenciamento de checkpoints e manifestos, c
 road-damage-detector/
 ├── README.md                   # Documentação principal
 ├── requirements.txt            # Dependências Python
+├── Dockerfile                  # Imagem do ambiente de treinamento
+├── docker-compose.yml          # Execução com suporte à GPU
+├── .dockerignore               # Arquivos excluídos da imagem
 ├── .env.example                # Exemplo de configuração
 ├── .gitignore
 ├── scripts/
@@ -20,7 +23,8 @@ road-damage-detector/
 │   ├── testar_modelos.py       # Comparação visual e avaliação quantitativa
 │   └── gerar_manifests.py      # Reconstrói os manifestos principais
 ├── modelos/
-│   ├── yolo/                   # Checkpoints, avaliações e manifest.json
+│   ├── yolo/                   # YOLOv8s: checkpoints, avaliações e manifest.json
+│   ├── yolo_n/                 # YOLOv8n: checkpoints, avaliações e manifest.json
 │   └── faster/                 # Checkpoints, avaliações e manifest.json
 ├── imagens_teste/              # Imagens usadas na comparação visual
 ├── resultados/
@@ -162,26 +166,36 @@ Execute os comandos a partir da raiz do repositório. O script principal é `scr
 
 Os checkpoints são salvos durante o treinamento. Quando um treinamento anterior é encontrado, o script pode retomá-lo ou continuar a partir dos pesos existentes, conforme o estado salvo e a meta de épocas solicitada.
 
-### YOLOv8
+### YOLOv8n e YOLOv8s
 
-Treinar ou continuar até uma meta acumulada de 20 épocas:
+As variantes são armazenadas separadamente: `yolo` (ou `yolo-s`) utiliza YOLOv8s, enquanto `yolo-n` utiliza YOLOv8n. Isso evita misturar checkpoints e manifestos.
 
-```bash
-python scripts/treinar.py yolo 20 8 --device cuda --temp-limit 76 --imgsz 640
-```
-
-Iniciar um novo treinamento do zero:
+Treinar ou continuar o YOLOv8s até uma meta acumulada de 60 épocas:
 
 ```bash
-python scripts/treinar.py yolo 20 8 --device cuda --novo
+python scripts/treinar.py yolo-s 60 8 --device cuda --temp-limit 76 --imgsz 640
 ```
+
+Treinar ou continuar o YOLOv8n até uma meta acumulada de 60 épocas:
+
+```bash
+python scripts/treinar.py yolo-n 60 8 --device cuda --temp-limit 76 --imgsz 640
+```
+
+Iniciar um novo treinamento da variante selecionada do zero:
+
+```bash
+python scripts/treinar.py yolo-n 60 8 --device cuda --novo
+```
+
+O comando antigo `python scripts/treinar.py yolo ...` continua funcionando como atalho para YOLOv8s.
 
 ### Faster R-CNN
 
-Treinar ou continuar até uma meta acumulada de 20 épocas, usando todas as imagens de treino:
+Treinar ou continuar o Faster R-CNN até uma meta acumulada de 60 épocas, usando todas as imagens de treino:
 
 ```bash
-python scripts/treinar.py faster 20 2 0 --device cuda
+python scripts/treinar.py faster 60 2 0 --device cuda
 ```
 
 Para limitar a quantidade de imagens utilizadas, substitua o último argumento `0` pelo limite desejado. Por exemplo, `6000` utiliza até 6.000 imagens.
@@ -194,7 +208,7 @@ A ordem dos argumentos posicionais é:
 python scripts/treinar.py [modelo] [epocas] [batch] [limite_imagens]
 ```
 
-- `modelo`: `yolo` ou `faster` (padrão: `yolo`).
+- `modelo`: `yolo`, `yolo-s`, `yolo-n` ou `faster` (padrão: `yolo`; `yolo` e `yolo-s` selecionam YOLOv8s).
 - `epocas`: meta total de épocas desejada.
 - `batch`: quantidade de imagens por batch.
 - `limite_imagens`: limite de imagens do Faster R-CNN; `0` utiliza todas.
@@ -224,11 +238,13 @@ Execute:
 python scripts/testar_modelos.py
 ```
 
-O script localiza automaticamente o checkpoint mais recente de cada modelo em `MODELS_DIR`. Portanto, é necessário que existam pesos treinados para YOLOv8 e Faster R-CNN.
+O script localiza automaticamente o checkpoint mais recente de cada modelo em `MODELS_DIR`. Portanto, é necessário que existam pesos treinados para YOLOv8n, YOLOv8s e Faster R-CNN.
+
+A comparação gera uma imagem visual com três painéis, além de gráficos, arquivos JSON/CSV e um manifesto que registra os três checkpoints utilizados.
 
 A execução realiza duas etapas:
 
-1. **Comparação visual:** processa as imagens de `imagens_teste/` e gera imagens lado a lado, com as detecções do YOLOv8 à esquerda e as do Faster R-CNN à direita.
+1. **Comparação visual:** processa as imagens de `imagens_teste/` e gera imagens lado a lado, com três painéis: YOLOv8n, YOLOv8s e Faster R-CNN.
 2. **Avaliação quantitativa:** utiliza todas as imagens e anotações de `dataset_rdd/val/images` e `dataset_rdd/val/labels`, independentemente da quantidade de imagens da pasta de teste visual.
 
 ### Métricas calculadas
@@ -247,7 +263,7 @@ Na implementação atual, Precision e Recall utilizam o limiar de confiança def
 
 Cada execução cria uma pasta exclusiva em `resultados/comparacoes/`, identificada pela data e hora, contendo:
 
-- `comparativos_visuais/`: imagens com as detecções dos dois modelos lado a lado.
+- `comparativos_visuais/`: imagens com as detecções dos três modelos lado a lado.
 - `comparacao_metricas.png`: comparação das métricas gerais.
 - `comparacao_classes.png`: comparação de mAP por classe.
 - `comparacao_velocidade.png`: comparação de tempo médio e FPS.
@@ -259,7 +275,7 @@ Cada execução cria uma pasta exclusiva em `resultados/comparacoes/`, identific
 
 ## 📊 Modelos atualmente registrados
 
-Os manifestos do repositório registram os seguintes treinamentos finais:
+Os manifestos do repositório registram os seguintes treinamentos anteriores a esta nova etapa:
 
 | Modelo | Checkpoint | Épocas concluídas | Status |
 | :--- | :--- | :---: | :---: |
@@ -272,7 +288,7 @@ Os pesos não são versionados no GitHub devido ao tamanho dos arquivos. Os cami
 
 ## 📈 Resultados da comparação final
 
-A comparação final entre YOLOv8s e Faster R-CNN foi realizada em **09/12/2026**, utilizando os checkpoints dos treinamentos concluídos com 40 épocas.
+A comparação registrada abaixo foi realizada em **09/12/2026**, antes da inclusão do YOLOv8n. Os próximos experimentos serão comparados entre YOLOv8n, YOLOv8s e Faster R-CNN após a conclusão dos novos treinamentos.
 
 A avaliação quantitativa utilizou **5.758 imagens de validação**, contendo **8.177 instâncias anotadas**. Para a comparação visual, foram processadas 20 imagens. Ambos os modelos foram avaliados com imagens de tamanho 640 × 640, utilizando CUDA.
 
@@ -325,7 +341,7 @@ Todos os arquivos estão disponíveis em `resultados/comparacoes/2026-12-09_10-0
 - `comparacao_metricas.png`: gráfico das métricas gerais.
 - `comparacao_classes.png`: gráfico de mAP por classe.
 - `comparacao_velocidade.png`: gráfico de velocidade.
-- `comparativos_visuais/`: imagens com as detecções dos dois modelos lado a lado.
+- `comparativos_visuais/`: imagens com as detecções dos três modelos lado a lado.
 
 ### Considerações sobre o treinamento
 
@@ -351,4 +367,4 @@ Para reconstruir os manifestos principais com base nos registros individuais dis
 python scripts/gerar_manifests.py
 ```
 
-Esse comando atualiza os manifestos principais de YOLOv8 e Faster R-CNN. Ele não realiza treinamento nem avaliação dos modelos.
+Esse comando atualiza os manifestos principais de YOLOv8n, YOLOv8s e Faster R-CNN. Ele não realiza treinamento nem avaliação dos modelos.
