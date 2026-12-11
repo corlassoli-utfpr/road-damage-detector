@@ -1,0 +1,30 @@
+{
+    "experimento": {
+        "modelo": "YOLOv8n",
+        "treinamento": "2026-12-09_22-47-26",
+        "status": "Em andamento",
+        "atualizado_em": "2026-12-11T03:17:20-03:00"
+    },
+    "treinamento": {
+        "epocas": 60,
+        "epocas_concluidas": 50,
+        "epocas_anteriores": 40,
+        "epocas_etapa": 20,
+        "batch_size": 8,
+        "tamanho_imagem": 640,
+        "dispositivo": "cuda",
+        "workers": 4,
+        "dataset": "dataset_rdd",
+        "continuacao": true,
+        "variante": "YOLOv8n"
+    },
+    "avaliacao": {
+        "status": "Aguardando validação"
+    },
+    "checkpoints": [
+        {
+            "arquivo": "../2026-12-09_22-47-26/yolo_model.pt",
+            "tamanho_mb": 30.32
+        }
+    ]
+}
