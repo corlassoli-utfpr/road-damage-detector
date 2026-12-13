@@ -1,10 +1,10 @@
 {
-    "modelo": "YOLO",
+    "modelo": "YOLOv8s",
     "status": "Concluído",
-    "atualizado_em": "2026-12-08T09:00:45-03:00",
+    "atualizado_em": "2026-12-12T05:58:50-03:00",
     "ultimo_treinamento": "2026-12-05_12-47-08",
-    "epocas_concluidas": 40,
-    "epocas_meta": 40,
+    "epocas_concluidas": 60,
+    "epocas_meta": 60,
     "continuacao": true,
     "checkpoint": {
         "arquivo": "2026-12-05_12-47-08/yolo_model.pt",
