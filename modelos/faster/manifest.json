@@ -1,9 +1,9 @@
 {
     "modelo": "Faster R-CNN",
     "status": "Interrompido",
-    "atualizado_em": "2026-12-13T10:50:25-03:00",
+    "atualizado_em": "2026-12-14T11:20:34-03:00",
     "ultimo_treinamento": "2026-12-07_00-10-35",
-    "epocas_concluidas": 48,
+    "epocas_concluidas": 55,
     "epocas_meta": 60,
     "continuacao": true,
     "checkpoint": {
