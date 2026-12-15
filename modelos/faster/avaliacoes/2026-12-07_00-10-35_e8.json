@@ -1,0 +1,30 @@
+{
+    "experimento": {
+        "modelo": "Faster R-CNN",
+        "treinamento": "2026-12-07_00-10-35",
+        "status": "Concluído",
+        "atualizado_em": "2026-12-15T07:27:01-03:00"
+    },
+    "treinamento": {
+        "epocas": 60,
+        "epocas_concluidas": 60,
+        "epocas_anteriores": 55,
+        "epocas_etapa": 5,
+        "batch_size": 8,
+        "tamanho_imagem": 640,
+        "dispositivo": "cuda",
+        "workers": 4,
+        "dataset": "dataset_rdd",
+        "continuacao": true,
+        "limite_imagens": 0
+    },
+    "avaliacao": {
+        "status": "Pendente"
+    },
+    "checkpoints": [
+        {
+            "arquivo": "../2026-12-07_00-10-35/faster_model.pth",
+            "tamanho_mb": 471.69
+        }
+    ]
+}
