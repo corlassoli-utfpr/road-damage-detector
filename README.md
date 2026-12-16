@@ -25,7 +25,8 @@ road-damage-detector/
 │   └── faster/                 # Checkpoints, avaliações e manifest.json
 ├── imagens_teste/              # Imagens usadas na comparação visual
 ├── resultados/
-│   └── comparacoes/            # Resultados das avaliações
+│   ├── comparacoes/            # Resultados das avaliações
+│   └── etapas/                 # Relatórios comparativos por etapa
 ├── arquivo/                    # Dados históricos de execuções anteriores
 └── dataset_rdd/                # Dataset RDD2022 (não incluído no repositório)
     ├── data.yaml
@@ -365,3 +366,14 @@ python scripts/gerar_manifests.py
 ```
 
 Esse comando atualiza os manifestos principais de YOLOv8n, YOLOv8s e Faster R-CNN. Ele não realiza treinamento nem avaliação dos modelos.
+
+---
+
+## 📊 Estado Atual e Relatórios por Etapa
+
+Atualmente, todos os três modelos (**YOLOv8n**, **YOLOv8s** e **Faster R-CNN**) concluíram **60 épocas de treinamento**, com avaliação mais recente registrada em `resultados/comparacoes/2026-12-15_09-19-40/`.
+
+Os relatórios detalhados de cada fase estão organizados em `resultados/etapas/`:
+
+- **Etapa 1 (40 épocas — YOLOv8s vs. Faster R-CNN):** [etapa_1_comparacao_modelos.md](resultados/etapas/etapa_1_comparacao_modelos.md)
+- **Etapa 2 (60 épocas — YOLOv8n vs. YOLOv8s vs. Faster R-CNN):** [etapa_2_comparacao_modelos.md](resultados/etapas/etapa_2_comparacao_modelos.md)
